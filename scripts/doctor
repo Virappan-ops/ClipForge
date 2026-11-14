@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Check the native tools and local services needed by ClipForge AI."""
+
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+
+ROOT = Path(__file__).resolve().parent.parent
+failures = 0
+
+
+def report(name, ok, detail, hint):
+    global failures
+    print(f"{'PASS' if ok else 'FAIL'} {name}: {detail}")
+    if not ok:
+        failures += 1
+        print(f"     Fix: {hint}")
+
+
+def command(name, args, timeout=8):
+    executable = shutil.which(name)
+    if not executable:
+        return None, f"{name} not found in PATH"
+    try:
+        result = subprocess.run(
+            [executable, *args], capture_output=True, text=True,
+            timeout=timeout, check=False, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, str(exc)
+    output = (result.stdout or result.stderr).strip()
+    if result.returncode != 0:
+        return None, output or f"exit code {result.returncode}"
+    return output, None
+
+
+def setting(name, default):
+    if name in os.environ:
+        return os.environ[name]
+    env_file = ROOT / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key.strip() == name:
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                return value
+    return default
+
+
+def endpoint(value, schemes, default_port):
+    parsed = urlsplit(value)
+    if parsed.scheme not in schemes or not parsed.hostname:
+        raise ValueError(f"expected a {', '.join(schemes)} URL with a host")
+    return parsed.hostname, parsed.port or default_port
+
+
+def reachable(host, port):
+    return socket.create_connection((host, port), timeout=2)
+
+
+def main():
+    print("ClipForge AI environment doctor")
+    for name, args, hint in (
+        ("node", ["--version"], "Install Node.js LTS and reopen the terminal."),
+        ("npm", ["--version"], "Install npm with Node.js LTS and reopen the terminal."),
+    ):
+        output, error = command(name, args)
+        report(name, error is None, output or error, hint)
+
+    report("python", sys.version_info >= (3, 11),
+           sys.version.split()[0], "Install Python 3.11 or newer.")
+
+    for name in ("ffmpeg", "ffprobe"):
+        output, error = command(name, ["-version"])
+        report(name, error is None, output.splitlines()[0] if output else error,
+               f"Install FFmpeg and put {name} in PATH.")
+
+    encoders, error = command("ffmpeg", ["-encoders"])
+    nvenc = error is None and "h264_nvenc" in encoders
+    report("NVENC", nvenc, "h264_nvenc available" if nvenc else (error or "h264_nvenc absent"),
+           "Install an FFmpeg build with h264_nvenc and a compatible NVIDIA driver.")
+
+    output, error = command("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"])
+    report("nvidia-smi", error is None and bool(output), output or error,
+           "Install the NVIDIA driver and make nvidia-smi available in PATH.")
+
+    ollama_url = setting("OLLAMA_URL", "http://localhost:11434")
+    try:
+        endpoint(ollama_url, ("http", "https"), 11434)
+        with urlopen(ollama_url.rstrip("/") + "/api/version", timeout=3) as response:
+            ollama_ok = response.status == 200
+        ollama_detail = "API reachable" if ollama_ok else "unexpected HTTP status"
+    except (OSError, ValueError) as exc:
+        ollama_ok, ollama_detail = False, str(exc)
+    report("Ollama", ollama_ok, ollama_detail,
+           "Install and start Ollama; check OLLAMA_URL.")
+
+    output, error = command("docker", ["--version"])
+    report("Docker CLI", error is None, output or error,
+           "Install Docker Desktop and reopen the terminal.")
+    output, error = command("docker", ["compose", "version"])
+    report("Docker Compose", error is None, output or error,
+           "Install or enable the Docker Compose plugin in Docker Desktop.")
+    output, error = command("docker", ["info", "--format", "{{.ServerVersion}}"])
+    report("Docker daemon", error is None, output or error,
+           "Start Docker Desktop and wait for its engine to be ready.")
+
+    for name, env_name, default, schemes, port in (
+        ("MongoDB", "MONGO_URI", "mongodb://localhost:27017/clipforge", ("mongodb",), 27017),
+        ("Redis", "REDIS_URL", "redis://localhost:6379", ("redis",), 6379),
+    ):
+        try:
+            host, service_port = endpoint(setting(env_name, default), schemes, port)
+            with reachable(host, service_port) as connection:
+                if name == "Redis":
+                    connection.sendall(b"*1\r\n$4\r\nPING\r\n")
+                    connection.settimeout(2)
+                    if not connection.recv(64).startswith(b"+PONG"):
+                        raise OSError("Redis did not respond to PING")
+            ok, detail = True, f"{host}:{service_port} reachable" + (" (PING/PONG)" if name == "Redis" else " (TCP)")
+        except (OSError, ValueError) as exc:
+            ok, detail = False, str(exc)
+        report(name, ok, detail, f"Run 'docker compose up -d' and check {env_name}.")
+
+    media_setting = setting("MEDIA_ROOT", "./media")
+    media_root = Path(media_setting)
+    if not media_root.is_absolute():
+        media_root = ROOT / media_root
+    try:
+        media_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=media_root) as probe:
+            probe.write(b"ok")
+        writable, detail = True, str(media_root)
+    except OSError as exc:
+        writable, detail = False, str(exc)
+    report("MEDIA_ROOT writable", writable, detail,
+           "Set MEDIA_ROOT to a writable folder and grant this user access.")
+
+    try:
+        free_gb = shutil.disk_usage(media_root if writable else ROOT).free / (1024 ** 3)
+        minimum_gb = float(setting("DOCTOR_MIN_FREE_GB", "10"))
+        if minimum_gb < 0:
+            raise ValueError("DOCTOR_MIN_FREE_GB must be nonnegative")
+        enough, detail = free_gb >= minimum_gb, f"{free_gb:.1f} GiB free (minimum {minimum_gb:g} GiB)"
+    except (OSError, ValueError) as exc:
+        enough, detail = False, str(exc)
+    report("free disk space", enough, detail,
+           "Free disk space or set DOCTOR_MIN_FREE_GB for your workspace needs.")
+    print(f"Result: {failures} failed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
