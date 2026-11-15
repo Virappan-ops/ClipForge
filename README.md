@@ -18,4 +18,16 @@ Layout:
 4. Run `python scripts/doctor`. Each check prints PASS or FAIL with a fix hint; the command exits nonzero if any check fails. `DOCTOR_MIN_FREE_GB` defaults to 10 and can be set for a different local disk threshold.
 5. Run `docker compose down` to stop the local services. Named Docker volumes retain database data.
 
-The native application services are added in later task cards. Commit to git after every task.
+## Run the application scaffold
+
+Run these commands from the project root after the local services are ready:
+
+```powershell
+npm install
+python -m venv ai-engine/.venv
+ai-engine/.venv/Scripts/python -m pip install -r ai-engine/requirements-dev.txt
+```
+
+In three terminals, run `npm run start --workspace backend` and `npm run dev --workspace frontend` from the root, then `.venv/Scripts/python -m app` from `ai-engine/`. The root `.env` is loaded by the backend and AI engine; Vite loads only `VITE_` variables from that file. Open `http://127.0.0.1:5173/health` to view local status, or request `http://127.0.0.1:4000/health` for JSON showing MongoDB, Redis, and the AI engine.
+
+Lint with `npm run lint --workspace backend`, `npm run lint --workspace frontend`, and `ai-engine/.venv/Scripts/python -m ruff check ai-engine/app`. Build the frontend with `npm run build --workspace frontend`. Commit to git after every task.

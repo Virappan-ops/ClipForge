@@ -5,6 +5,9 @@
 - 2026-11-14: Ollama reachability uses its documented local API and version endpoint: https://docs.ollama.com/api/introduction , https://docs.ollama.com/api-reference/get-version .
 - 2026-11-15: Owner-reported environment versions: Node v24.22.1, npm 12.2.0, Python 3.13.1, FFmpeg 2026-11-11 full build (gyan.dev), Docker 28.5.1, Docker Compose v2.40.3-desktop.1, NVIDIA RTX 3050 6GB Laptop GPU.
 - 2026-11-15: MongoDB runs natively on the host (`mongod.exe`, 127.0.0.1:27017); doctor sends a real ping via OP_MSG. References: https://www.mongodb.com/docs/manual/reference/command/ping/ , https://www.mongodb.com/docs/manual/reference/mongodb-wire-protocol/ , https://bsonspec.org/spec .
+- 2026-11-15: T01 backend uses Express 5, Mongoose 9, and node-redis 6; APIs and versions checked against https://expressjs.com/en/5x/starter/hello-world/ , https://mongoosejs.com/docs/connections.html , https://redis.io/docs/latest/develop/clients/nodejs/connect/ and npm registry (`npm view`).
+- 2026-11-15: T01 frontend uses React 19, Vite 8, Tailwind 4, React Router 7, TanStack Query 5; checked via https://vite.dev/guide/env-and-mode , https://vite.dev/plugins/ and npm registry (`npm view`).
+- 2026-11-15: T01 AI engine uses FastAPI 0.163, Uvicorn 0.54, python-dotenv 1.2, Ruff 0.17; checked via https://fastapi.tiangolo.com/tutorial/first-steps/ and PyPI (`pip index versions`).
 
 ## Open questions
 (none yet)
@@ -13,3 +16,4 @@
 | Task | Date | Status | Commands run / results | Notes |
 |---|---|---|---|---|
 | T00 | 2026-11-15 | DONE | `python -m py_compile scripts/doctor` pass; `python scripts/doctor` 0 failed; `docker compose config --services` = redis; `docker compose up -d` pass. | Native `mongod.exe` on port 27017; Mongo ping verified; `.env` and `media/` ignored; no `.env` staged. |
+| T01 | 2026-11-15 | DONE | `npm run lint --workspace backend/frontend` pass; `ruff check ai-engine/app` pass; `npm run build --workspace frontend` pass; health smoke: FastAPI 200, backend 200 (db/redis/ai-engine up), Vite 200. | Three apps boot; root `.env` loading and frontend `VITE_` settings wired; CORS verified. |

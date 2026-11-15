@@ -1,0 +1,5 @@
+{
+  "name": "clipforge-ai",
+  "private": true,
+  "workspaces": ["backend", "frontend"]
+}

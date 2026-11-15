@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --background: #15171b;
+  --foreground: #f4f4f5;
+  --surface: #24272d;
+  --border: #434852;
+  --success: #8fd4a0;
+  --error: #ffa9a9;
+  --focus: #b8c7ff;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, sans-serif;
+}
+
+button, .status-row { border: 1px solid var(--border); background: var(--surface); }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.status-up { color: var(--success); }
+.status-down, .status-error { color: var(--error); }
