@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,42 @@ def reachable(host, port):
     return socket.create_connection((host, port), timeout=2)
 
 
+def receive_exact(connection, size):
+    chunks = bytearray()
+    while len(chunks) < size:
+        chunk = connection.recv(size - len(chunks))
+        if not chunk:
+            raise OSError("MongoDB closed the connection before replying")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def mongo_ping(connection):
+    # MongoDB OP_MSG, kind-0 BSON command: { ping: 1, $db: "admin" }.
+    elements = b"\x10ping\x00" + struct.pack("<i", 1)
+    elements += b"\x02$db\x00" + struct.pack("<i", 6) + b"admin\x00"
+    document = struct.pack("<i", len(elements) + 5) + elements + b"\x00"
+    body = struct.pack("<I", 0) + b"\x00" + document
+    connection.sendall(struct.pack("<iiii", len(body) + 16, 1, 0, 2013) + body)
+    connection.settimeout(2)
+    message_length, _, response_to, opcode = struct.unpack("<iiii", receive_exact(connection, 16))
+    if not 26 <= message_length <= 1_000_000 or response_to != 1 or opcode != 2013:
+        raise OSError("Invalid MongoDB ping response header")
+    body = receive_exact(connection, message_length - 16)
+    if len(body) < 10 or body[4] != 0:
+        raise OSError("Invalid MongoDB ping response body")
+    document_length = struct.unpack_from("<i", body, 5)[0]
+    document = body[5:5 + document_length]
+    if document_length < 5 or len(document) != document_length or document[-1] != 0:
+        raise OSError("Invalid MongoDB ping response document")
+    for marker, format_code in ((b"\x01ok\x00", "<d"), (b"\x10ok\x00", "<i"), (b"\x12ok\x00", "<q")):
+        position = document.find(marker)
+        if position >= 4 and position + len(marker) + struct.calcsize(format_code) <= len(document):
+            if struct.unpack_from(format_code, document, position + len(marker))[0] == 1:
+                return
+    raise OSError("MongoDB ping did not return ok: 1")
+
+
 def main():
     print("ClipForge AI environment doctor")
     for name, args, hint in (
@@ -121,15 +158,18 @@ def main():
         try:
             host, service_port = endpoint(setting(env_name, default), schemes, port)
             with reachable(host, service_port) as connection:
-                if name == "Redis":
+                if name == "MongoDB":
+                    mongo_ping(connection)
+                else:
                     connection.sendall(b"*1\r\n$4\r\nPING\r\n")
                     connection.settimeout(2)
                     if not connection.recv(64).startswith(b"+PONG"):
                         raise OSError("Redis did not respond to PING")
-            ok, detail = True, f"{host}:{service_port} reachable" + (" (PING/PONG)" if name == "Redis" else " (TCP)")
+            ok, detail = True, f"{host}:{service_port} ping succeeded"
         except (OSError, ValueError) as exc:
             ok, detail = False, str(exc)
-        report(name, ok, detail, f"Run 'docker compose up -d' and check {env_name}.")
+        hint = "Start native mongod and check MONGO_URI." if name == "MongoDB" else "Run 'docker compose up -d' and check REDIS_URL."
+        report(name, ok, detail, hint)
 
     media_setting = setting("MEDIA_ROOT", "./media")
     media_root = Path(media_setting)
