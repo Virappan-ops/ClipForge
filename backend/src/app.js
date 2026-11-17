@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { authRouter } from './modules/auth/auth.routes.js';
+import { videoRouter } from './modules/videos/videos.routes.js';
 import { getHealth } from './services/dependencies.js';
 
 export const app = express();
@@ -17,7 +18,7 @@ app.use((request, response, next) => {
   if (origin) {
     response.set('Access-Control-Allow-Origin', origin);
     response.set('Access-Control-Allow-Credentials', 'true');
-    response.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    response.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     response.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   }
   response.vary('Origin');
@@ -35,6 +36,7 @@ app.get('/health', async (request, response) => {
 });
 
 app.use('/api/auth', authRouter);
+app.use('/api/videos', videoRouter);
 app.use((request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });

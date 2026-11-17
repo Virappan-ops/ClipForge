@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import { ownedSchema, objectId } from './ownedSchema.js';
 
 const { Schema } = mongoose;
@@ -15,7 +16,7 @@ const videoSchema = ownedSchema({
     duration: Number, fps: Number, width: Number, height: Number,
     vcodec: String, acodec: String, size: Number,
   },
-  status: String,
+  status: { type: String, default: 'uploaded' },
   permissionId: Schema.Types.ObjectId,
   analysisStatus: String,
   error: String,
@@ -32,7 +33,32 @@ const permissionSchema = ownedSchema({
   attestedAt: Date,
   attestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
 });
+permissionSchema.index({ userId: 1, videoId: 1 }, { unique: true });
 export const PermissionRecord = mongoose.model('PermissionRecord', permissionSchema);
+
+const videoDeletionJournalSchema = ownedSchema({
+  videoId: { ...objectId, ref: 'Video' },
+  operationId: { type: String, required: true, default: randomUUID },
+  operationType: { type: String, required: true, enum: ['delete', 'upload_rollback'], default: 'delete' },
+  videoSnapshot: { type: Schema.Types.Mixed, required: true },
+  permissionSnapshots: { type: [Schema.Types.Mixed], required: true, default: [] },
+  filePaths: { type: [String], required: true, default: [] },
+  quarantineFiles: { type: [Schema.Types.Mixed], required: true, default: [] },
+  stage: {
+    type: String, required: true,
+    enum: ['prepared', 'quarantined', 'permissions_deleted', 'video_deleted',
+      'purging', 'files_deleted', 'upload_rollback', 'needs_review'],
+    default: 'prepared',
+  },
+  attempts: { type: Number, required: true, default: 0, min: 0 },
+  attemptToken: String,
+  lastError: String,
+  leaseToken: String,
+  leaseUntil: Date,
+});
+videoDeletionJournalSchema.index({ userId: 1, videoId: 1 }, { unique: true });
+videoDeletionJournalSchema.index({ userId: 1, stage: 1, updatedAt: 1 });
+export const VideoDeletionJournal = mongoose.model('VideoDeletionJournal', videoDeletionJournalSchema);
 
 const transcriptSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
