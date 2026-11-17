@@ -10,6 +10,8 @@
 - 2026-11-15: Mongo recovery test helper reads 503 bodies via `WebRequest.GetResponse()` and `WebException.Response`; verified against https://learn.microsoft.com/en-us/dotnet/api/system.net.httpwebrequest.getresponse . Probe-only 503 passed in PowerShell 5.1 and 7; native Mongo stop/start test awaits owner run.
 - 2026-11-15: T01 frontend uses React 19, Vite 8, Tailwind 4, React Router 7, TanStack Query 5; checked via https://vite.dev/guide/env-and-mode , https://vite.dev/plugins/ and npm registry (`npm view`).
 - 2026-11-15: T01 AI engine uses FastAPI 0.163, Uvicorn 0.54, python-dotenv 1.2, Ruff 0.17; checked via https://fastapi.tiangolo.com/tutorial/first-steps/ and PyPI (`pip index versions`).
+- 2026-11-17: T02 auth packages (bcrypt 6, jose 6, Zod 4, Helmet 8, express-rate-limit 8, cookie-parser 1.4) verified via npm registry; APIs: https://github.com/kelektiv/node.bcrypt.js , https://github.com/panva/jose , https://zod.dev/ , https://github.com/expressjs/cookie-parser .
+- 2026-11-17: Base models use Mongoose timestamps and owner/status indexes; docs: https://mongoosejs.com/docs/timestamps.html , https://mongoosejs.com/docs/guide.html . Refresh JWTs rotate via stored token hashes; cookie is HttpOnly/SameSite Strict and Secure in production (local HTTP dev exception).
 
 ## Open questions
 (none yet)
@@ -19,3 +21,4 @@
 |---|---|---|---|---|
 | T00 | 2026-11-15 | DONE | `python -m py_compile scripts/doctor` pass; `python scripts/doctor` 0 failed; `docker compose config --services` = redis; `docker compose up -d` pass. | Native `mongod.exe` on port 27017; Mongo ping verified; `.env` and `media/` ignored; no `.env` staged. |
 | T01 | 2026-11-15 | DONE | `npm run lint --workspace backend/frontend` pass; `ruff check ai-engine/app` pass; `npm run build --workspace frontend` pass; health smoke: FastAPI 200, backend 200 (db/redis/ai-engine up), Vite 200. | Redis follow-up: same backend gave HTTP 503/down in 0.091 s after stop, then HTTP 200/up after start; reconnect fix uncommitted. |
+| T02 | 2026-11-17 | DONE | `npm test --workspace backend` 4 passed/0 failed (auth, Video/Short isolation, password byte limit, invalid JWT, auth DB-error handling, logout DB-error propagation, ThumbnailTemplate ownership rules); ownership mutation test detected missing `userId` predicate; `npm run lint --workspace backend` pass; `npm audit --audit-level=high` 0 vulnerabilities; backend `/health` 200; AI Engine `/health` 200. | Models + auth complete; MongoDB, Redis and AI Engine all healthy; integration test uses a unique local test database per run and drops only that test database; `.env` ignored and not staged. |

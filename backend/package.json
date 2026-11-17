@@ -5,17 +5,25 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "lint": "eslint src"
+    "lint": "eslint src test",
+    "test": "node --test"
   },
   "dependencies": {
+    "bcrypt": "6.0.0",
+    "cookie-parser": "1.4.7",
     "dotenv": "18.0.10",
     "express": "5.3.0",
+    "express-rate-limit": "8.7.4",
+    "helmet": "8.3.0",
+    "jose": "6.2.17",
     "mongoose": "9.12.1",
-    "redis": "6.3.1"
+    "redis": "6.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.15.0",
-    "globals": "17.14.0"
+    "globals": "17.14.0",
+    "supertest": "7.3.2"
   }
 }

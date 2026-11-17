@@ -1,14 +1,41 @@
+import cookieParser from 'cookie-parser';
 import express from 'express';
+import helmet from 'helmet';
 import { env } from './config/env.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import { authRouter } from './modules/auth/auth.routes.js';
 import { getHealth } from './services/dependencies.js';
 
 export const app = express();
 
-app.get('/health', async (request, response) => {
-  if (request.get('origin') === env.frontendOrigin) {
-    response.set('Access-Control-Allow-Origin', env.frontendOrigin);
-    response.set('Vary', 'Origin');
+app.use(helmet());
+app.use((request, response, next) => {
+  const origin = request.get('origin');
+  if (origin && origin !== env.frontendOrigin) {
+    return response.status(403).json({ error: { code: 'FORBIDDEN', message: 'Origin not allowed' } });
   }
+  if (origin) {
+    response.set('Access-Control-Allow-Origin', origin);
+    response.set('Access-Control-Allow-Credentials', 'true');
+    response.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    response.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  }
+  response.vary('Origin');
+  if (request.method === 'OPTIONS') {
+    return response.status(204).end();
+  }
+  return next();
+});
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
+
+app.get('/health', async (request, response) => {
   const health = await getHealth();
   response.status(health.status === 'up' ? 200 : 503).json(health);
 });
+
+app.use('/api/auth', authRouter);
+app.use((request, response) => {
+  response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
+});
+app.use(errorHandler);
