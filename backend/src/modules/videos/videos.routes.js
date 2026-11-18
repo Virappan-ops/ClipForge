@@ -10,6 +10,7 @@ import { HttpError } from '../../utils/httpError.js';
 import { upload, probeVideo, removeStoredFile, removeQuarantinedFile,
   releaseActiveUpload } from './videos.storage.js';
 import { deleteVideoForUser } from './videos.delete.js';
+import { createIngestOutbox } from '../../jobs/ingestOutbox.js';
 
 export function createVideoRouter({ uploadMiddleware = upload, unlinkFile, renameFile } = {}) {
 const videoRouter = Router();
@@ -103,6 +104,8 @@ videoRouter.post('/', (request, response, next) => {
     const permission = await PermissionRecord.create(permissionFields);
     await Video.updateOne({ _id: video._id, userId }, { $set: { permissionId } });
     video.permissionId = permissionId;
+    // The Mongo outbox is durable before the upload is acknowledged. Redis is not required here.
+    await createIngestOutbox(userId, videoId);
     const removed = await VideoDeletionJournal.deleteOne({ _id: journal._id, userId, videoId,
       operationType: 'upload_rollback' });
     if (removed.deletedCount !== 1) throw new Error('Upload journal cleanup was not confirmed');

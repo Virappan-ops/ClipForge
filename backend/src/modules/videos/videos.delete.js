@@ -7,6 +7,7 @@ import { HttpError } from '../../utils/httpError.js';
 import { assertStoredPath, assertQuarantinePath, quarantinePath,
   quarantineRoot, removeQuarantinedFile } from './videos.storage.js';
 import { hasAnyVideoReference, hasOtherVideoReference } from './videos.references.js';
+import { claimVideoLease, heartbeatVideoLease, releaseVideoLease } from '../../jobs/videoLease.js';
 
 const maxFailures = 5;
 const leaseMs = 15000;
@@ -180,6 +181,17 @@ export async function deleteVideoForUser(userId, videoId, {
   moveFile = rename, removeFile = removeQuarantinedFile,
 } = {}) {
   if (!mongoose.isValidObjectId(videoId)) throw missing();
+  const operationLease = await claimVideoLease(userId, videoId, 'delete');
+  const operationHeartbeat = heartbeatVideoLease(operationLease);
+  try {
+    return await deleteWithOperationLease(userId, videoId, { moveFile, removeFile }, operationHeartbeat);
+  } finally {
+    await operationHeartbeat.stop();
+    await releaseVideoLease(operationLease);
+  }
+}
+
+async function deleteWithOperationLease(userId, videoId, { moveFile, removeFile }, operationHeartbeat) {
   await VideoDeletionJournal.collection.createIndex({ userId: 1, videoId: 1 }, { unique: true });
   const key = scope(userId, videoId);
   const ownerKey = `${String(userId)}:${String(videoId)}`;
@@ -189,7 +201,8 @@ export async function deleteVideoForUser(userId, videoId, {
     const video = await Video.findOne({ _id: videoId, userId });
     if (!video) throw missing();
     const permissions = await PermissionRecord.find(key).lean();
-    const filePaths = [video.filePath, video.proxyPath, video.thumbPath].filter(Boolean);
+    const filePaths = [video.filePath, video.proxyPath, video.thumbPath,
+      ...(video.stripPaths || []), video.audioPath].filter(Boolean);
     filePaths.forEach(assertStoredPath);
     for (const filePath of filePaths) {
       if (await hasOtherVideoReference(filePath, videoId)) {
@@ -255,6 +268,7 @@ export async function deleteVideoForUser(userId, videoId, {
   };
   const verifyOwner = async () => {
     if (heartbeatError) throw heartbeatError;
+    await operationHeartbeat.verify();
     await renew(journal, token);
   };
   let completed = false;

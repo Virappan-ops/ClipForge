@@ -12,6 +12,9 @@ const videoSchema = ownedSchema({
   filePath: String,
   proxyPath: String,
   thumbPath: String,
+  stripPaths: [String],
+  audioPath: String,
+  ingest: Schema.Types.Mixed,
   meta: {
     duration: Number, fps: Number, width: Number, height: Number,
     vcodec: String, acodec: String, size: Number,
@@ -59,6 +62,26 @@ const videoDeletionJournalSchema = ownedSchema({
 videoDeletionJournalSchema.index({ userId: 1, videoId: 1 }, { unique: true });
 videoDeletionJournalSchema.index({ userId: 1, stage: 1, updatedAt: 1 });
 export const VideoDeletionJournal = mongoose.model('VideoDeletionJournal', videoDeletionJournalSchema);
+
+const videoLeaseSchema = ownedSchema({
+  videoId: { ...objectId, ref: 'Video' },
+  kind: { type: String, required: true, enum: ['ingest', 'delete'] },
+  token: { type: String, required: true },
+  ownerId: { type: String, required: true },
+  leaseUntil: { type: Date, required: true },
+  heartbeatAt: { type: Date, required: true },
+});
+videoLeaseSchema.index({ userId: 1, videoId: 1 }, { unique: true });
+export const VideoLease = mongoose.model('VideoLease', videoLeaseSchema);
+
+const ingestOutboxSchema = ownedSchema({
+  videoId: { ...objectId, ref: 'Video' },
+  generationId: { type: String, required: true },
+  steps: { type: Schema.Types.Mixed, required: true },
+  lastError: String,
+});
+ingestOutboxSchema.index({ userId: 1, videoId: 1, generationId: 1 }, { unique: true });
+export const IngestOutbox = mongoose.model('IngestOutbox', ingestOutboxSchema);
 
 const transcriptSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },

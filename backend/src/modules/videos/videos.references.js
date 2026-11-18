@@ -10,9 +10,10 @@ export function normalizedStoredPath(filePath) {
 export async function hasOtherVideoReference(filePath, excludedVideoId) {
   const normalized = normalizedStoredPath(filePath);
   // This safety-only scan must include every owner; it returns no other user's document.
-  for await (const video of Video.find({}).select('_id filePath proxyPath thumbPath').lean().cursor()) {
+  for await (const video of Video.find({}).select('_id filePath proxyPath thumbPath stripPaths audioPath').lean().cursor()) {
     if (excludedVideoId && String(video._id) === String(excludedVideoId)) continue;
-    for (const candidate of [video.filePath, video.proxyPath, video.thumbPath]) {
+    for (const candidate of [video.filePath, video.proxyPath, video.thumbPath,
+      ...(video.stripPaths || []), video.audioPath]) {
       if (candidate && normalizedStoredPath(candidate) === normalized) return true;
     }
   }
