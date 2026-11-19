@@ -1,0 +1,70 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from app.providers.base import ProviderError
+from app.providers.ollama import OllamaProvider
+from app.providers.router import Router
+from app.schemas import WriteJob
+
+
+def test_label_validates_schema_and_retries_once():
+    responses = iter(['{"score":"wrong"}', '{"score":3}'])
+    def reply(request):
+        body = json.loads(request.content)
+        assert request.url.path == "/api/chat"
+        assert body["messages"][0]["images"] == ["YWJj"]
+        assert body["model"] == "vision" and body["keep_alive"] == 0
+        return httpx.Response(200, json={"message": {"content": next(responses)}})
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            provider = OllamaProvider(client, "http://local", "vision", None)
+            assert await provider.label_frames([b"abc"], "label", {"type": "object",
+                "properties": {"score": {"type": "integer"}}, "required": ["score"]}) == {"score": 3}
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("local", [None, "text"])
+def test_gemini_timeout_fallback(monkeypatch, local):
+    monkeypatch.setenv("GEMINI_MODEL", "remote")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("WRITE_PROVIDER", "gemini")
+    monkeypatch.setenv("OLLAMA_TEXT_MODEL", local or "")
+    calls = []
+    def reply(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith(":generateContent"):
+            data = json.loads(request.content)
+            assert data["generationConfig"]["responseMimeType"] == "application/json"
+            assert request.headers["x-goog-api-key"] == "test"
+            raise httpx.ReadTimeout("test")
+        return httpx.Response(200, json={"message": {"content": '{"caption":"sample"}'}})
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            router = Router(client)
+            job = WriteJob(type="write", videoId="v", params={"task": "caption", "context": {},
+                "style": "plain", "cache": {"videoHash": "a"*64, "timestamp": 0, "promptVersion": "1"}})
+            if local:
+                assert await router.execute(job) == {"caption": "sample"}
+                assert await router.execute(job) == {"caption": "sample"}
+                assert len(calls) == 2
+            else:
+                with pytest.raises(ProviderError, match="unconfigured"):
+                    await router.execute(job)
+                assert len(calls) == 1
+    asyncio.run(scenario())
+
+
+def test_invalid_rank_output_stops_after_two_attempts():
+    calls = []
+    def reply(request):
+        calls.append(1)
+        return httpx.Response(200, json={"message": {"content": "invalid"}})
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            with pytest.raises(ProviderError, match="one retry"):
+                await OllamaProvider(client, "http://local", None, "text").rank([], "rank")
+    asyncio.run(scenario())
+    assert len(calls) == 2

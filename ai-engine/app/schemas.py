@@ -1,0 +1,86 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CacheContext(StrictModel):
+    videoHash: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+    timestamp: float = Field(ge=0, allow_inf_nan=False)
+    promptVersion: str = Field(min_length=1)
+
+
+class Params(StrictModel):
+    cache: CacheContext | None = None
+
+
+class Label(Params):
+    prompt: str = Field(min_length=1)
+    output_schema: dict = Field(alias="schema")
+
+
+class Rank(Params):
+    items: list[dict[str, JsonValue]]
+    instructions: str = Field(min_length=1)
+
+
+class Write(Params):
+    task: str = Field(min_length=1)
+    context: dict[str, JsonValue]
+    style: str
+
+
+class Request(StrictModel):
+    videoId: str = Field(min_length=1, max_length=128)
+    paths: list[str] = Field(default_factory=list, max_length=8)
+
+
+class LabelJob(Request):
+    type: Literal["label_frames"]
+    params: Label
+
+    @model_validator(mode="after")
+    def require_frames(self):
+        if not self.paths:
+            raise ValueError("Supply at least one keyframe")
+        return self
+
+
+class RankJob(Request):
+    type: Literal["rank"]
+    params: Rank
+
+
+class WriteJob(Request):
+    type: Literal["write"]
+    params: Write
+
+
+JobRequest = Annotated[LabelJob | RankJob | WriteJob, Field(discriminator="type")]
+
+
+class Accepted(BaseModel):
+    jobId: UUID
+
+
+class Status(BaseModel):
+    state: Literal["queued", "running", "completed", "failed", "cancelled"]
+    progress: int
+    result: dict | list | None = None
+    error: str | None = None
+    designation: Literal["AI SUGGESTED"] | None = None
+
+
+class ProviderHealth(BaseModel):
+    status: Literal["available", "unconfigured", "unavailable"]
+    availableModels: list[str]
+    configuredModels: dict[str, str | None]
+
+
+class Health(BaseModel):
+    providers: dict[str, ProviderHealth]
+    gpuMemoryMiB: dict[str, int] | None

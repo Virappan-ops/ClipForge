@@ -1,6 +1,7 @@
 # PROGRESS (update after every task card, max 10 lines per update)
 
 ## Decisions (record URL + date for every external fact)
+- 2026-11-19: T06 provider request formats and model discovery checked in [Ollama chat](https://docs.ollama.com/api/chat), [Ollama tags](https://docs.ollama.com/api/tags), [Gemini generateContent](https://ai.google.dev/api/generate-content), [Gemini structured output](https://ai.google.dev/gemini-api/docs/structured-output), and [Gemini models](https://ai.google.dev/api/models).
 - 2026-11-14: Redis uses Docker Compose with a loopback port and named volume; official references: https://docs.docker.com/compose/gettingstarted/ , https://hub.docker.com/_/redis .
 - 2026-11-14: Ollama reachability uses its documented local API and version endpoint: https://docs.ollama.com/api/introduction , https://docs.ollama.com/api-reference/get-version .
 - 2026-11-15: Owner-reported environment versions: Node v24.22.1, npm 12.2.0, Python 3.13.1, FFmpeg 2026-11-11 full build (gyan.dev), Docker 28.5.1, Docker Compose v2.40.3-desktop.1, NVIDIA RTX 3050 6GB Laptop GPU.
