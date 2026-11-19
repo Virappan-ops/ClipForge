@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from .health import health as provider_health
 from .jobs import Jobs
+from .processing import execute_job
 from .providers.router import Router
 from .schemas import Accepted, Health, JobRequest, Status
 
@@ -18,7 +19,7 @@ def create_app(transport=None):
         async with httpx.AsyncClient(timeout=30, transport=transport, trust_env=False) as client:
             router = Router(client)
             api.state.router = router
-            api.state.jobs = Jobs(router.execute)
+            api.state.jobs = Jobs(lambda request: execute_job(router, request))
             try:
                 yield
             finally:

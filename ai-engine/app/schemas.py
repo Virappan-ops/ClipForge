@@ -60,7 +60,13 @@ class WriteJob(Request):
     params: Write
 
 
-JobRequest = Annotated[LabelJob | RankJob | WriteJob, Field(discriminator="type")]
+class MediaJob(Request):
+    type: Literal["transcribe", "scenes"]
+    paths: list[str] = Field(min_length=1, max_length=1)
+    params: StrictModel = Field(default_factory=StrictModel)
+
+
+JobRequest = Annotated[LabelJob | RankJob | WriteJob | MediaJob, Field(discriminator="type")]
 
 
 class Accepted(BaseModel):
