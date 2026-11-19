@@ -6,6 +6,7 @@ import { IngestOutbox, Video, VideoDeletionJournal } from '../models/media.js';
 import { claimVideoLease, heartbeatVideoLease, releaseVideoLease } from './videoLease.js';
 import { ingestJobId, ingestSteps, markIngestStep } from './ingestOutbox.js';
 import { ingestStep } from './ingestMedia.js';
+import { recordIngestProgress } from './ingestProgress.js';
 
 const queueName = 'clipforge-ingest';
 const pollMs = 5_000;
@@ -32,6 +33,8 @@ export async function dispatchIngestOutbox(queue) {
         const existing = await queue.getJob(jobId);
         if (existing && await existing.getState?.() === 'failed' && existing.attemptsMade >= 3) {
           await markIngestStep(outbox, step, 'needs_review', 'BullMQ retries exhausted');
+          await recordIngestProgress(outbox, step, 'needs_review', existing.attemptsMade,
+            'BullMQ retries exhausted');
           break;
         }
         if (!existing) {
@@ -41,6 +44,7 @@ export async function dispatchIngestOutbox(queue) {
             removeOnComplete: true, removeOnFail: false });
         }
         if (state === 'pending') await markIngestStep(outbox, step, 'queued');
+        await recordIngestProgress(outbox, step, 'queued');
         break;
       }
     } catch (error) { firstError ||= error; }
@@ -66,12 +70,18 @@ export async function processIngestJob(job, _token, workerSignal) {
     if (!await allowed(outbox)) return { skipped: 'deletion pending' };
     const video = await Video.findOne({ _id: videoId, userId, status: { $ne: 'deleting' } });
     if (!video) return { skipped: 'video missing' };
+    await recordIngestProgress(outbox, step, 'processing', (job.attemptsMade ?? 0) + 1);
     const result = await ingestStep(video, step,
       { signal: controller.signal, verify: heartbeat.verify });
     await heartbeat.verify();
     if (!await allowed(outbox)) throw new Error('Deletion state changed during ingest');
     await markIngestStep(outbox, step, 'completed');
+    await recordIngestProgress(outbox, step, 'completed', (job.attemptsMade ?? 0) + 1);
     return result;
+  } catch (error) {
+    await recordIngestProgress(outbox, step, 'retrying', (job.attemptsMade ?? 0) + 1,
+      error.message);
+    throw error;
   } finally {
     workerSignal?.removeEventListener('abort', cancel);
     await heartbeat.stop();
@@ -93,7 +103,12 @@ export async function startIngestWorker() {
     if (job?.attemptsMade >= 3) {
       void IngestOutbox.findOne({ _id: job.data.outboxId, userId: job.data.userId,
         videoId: job.data.videoId, generationId: job.data.generationId })
-        .then((outbox) => outbox && markIngestStep(outbox, job.data.step, 'needs_review', error.message))
+        .then(async (outbox) => {
+          if (!outbox) return;
+          await markIngestStep(outbox, job.data.step, 'needs_review', error.message);
+          await recordIngestProgress(outbox, job.data.step, 'needs_review',
+            job.attemptsMade, error.message);
+        })
         .catch((markError) => console.error('Could not mark ingest for review:', markError.message));
     }
   });

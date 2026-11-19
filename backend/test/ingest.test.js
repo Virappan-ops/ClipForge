@@ -19,6 +19,7 @@ const { deleteVideoForUser } = await import('../src/modules/videos/videos.delete
 const { claimVideoLease, releaseVideoLease, videoLeaseTtlMs,
   videoLeaseHeartbeatMs } = await import('../src/jobs/videoLease.js');
 const { createIngestOutbox } = await import('../src/jobs/ingestOutbox.js');
+const { Job } = await import('../src/models/operations.js');
 const { dispatchIngestOutbox, processIngestJob } = await import('../src/jobs/ingestWorker.js');
 
 async function setup(callback) {
@@ -40,6 +41,7 @@ async function setup(callback) {
     await VideoLease.deleteMany({});
     await VideoDeletionJournal.deleteMany({});
     await IngestOutbox.deleteMany({});
+    await Job.deleteMany({});
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();
     const entries = await readdir(mediaRoot);
@@ -68,6 +70,9 @@ test('ingest probe, thumbnail, five frames, proxy and WAV save paths and metadat
     assert.equal(saved.ingest.probe.duration, saved.meta.duration);
     assert.equal(saved.stripPaths.length, 5);
     assert.deepEqual(Object.values(done.steps), ['completed', 'completed', 'completed', 'completed']);
+    const progress = await Job.find({ userId, outboxId: outbox._id }).sort({ type: 1 }).lean();
+    assert.deepEqual(progress.map((item) => item.type), ['audio', 'probe', 'proxy', 'thumbnail']);
+    assert.ok(progress.every((item) => item.state === 'completed' && item.progress === 100));
     for (const generated of [saved.thumbPath, ...saved.stripPaths, saved.proxyPath, saved.audioPath]) {
       assert.equal(path.dirname(generated), path.resolve(mediaRoot));
       assert.equal(await hasAnyVideoReference(generated), true);
@@ -125,6 +130,9 @@ test('outbox survives Redis add failure and dispatch does not duplicate queued w
     await dispatchIngestOutbox(queue);
     assert.equal(jobs.size, 1);
     assert.equal((await IngestOutbox.findById(outbox._id)).steps.probe, 'queued');
+    const progress = await Job.findOne({ userId, outboxId: outbox._id, type: 'probe' }).lean();
+    assert.equal(progress.state, 'queued');
+    assert.equal(progress.progress, 0);
   });
 });
 

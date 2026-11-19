@@ -7,6 +7,7 @@ const jobSchema = ownedSchema({
   type: String,
   refType: String,
   refId: Schema.Types.ObjectId,
+  outboxId: Schema.Types.ObjectId,
   state: String,
   progress: Number,
   error: String,
@@ -14,6 +15,9 @@ const jobSchema = ownedSchema({
   startedAt: Date,
   endedAt: Date,
 });
+jobSchema.index({ userId: 1, queue: 1, outboxId: 1, type: 1 },
+  { unique: true, partialFilterExpression: { outboxId: { $exists: true } } });
+jobSchema.index({ userId: 1, updatedAt: -1 });
 export const Job = mongoose.model('Job', jobSchema);
 
 const auditLogSchema = ownedSchema({
