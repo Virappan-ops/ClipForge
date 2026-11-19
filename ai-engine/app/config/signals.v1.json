@@ -1,0 +1,10 @@
+{
+  "version": "signals.v1",
+  "edited_youtube": {"audio": 0.25, "vision": 0.35, "transcript": 0.15, "motion": 0.15, "rerank": 0.10},
+  "window_seconds": 8,
+  "minimum_peak": 0,
+  "maximum_overlap": 0.30,
+  "candidates_per_hour": 40,
+  "hype_tokens": ["wow", "whoa", "insane", "amazing", "omg", "unbelievable"],
+  "laughter_tokens": ["ha", "haha", "hahaha", "lol", "lmao", "laughter", "laughs"]
+}

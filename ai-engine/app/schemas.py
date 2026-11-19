@@ -66,7 +66,34 @@ class MediaJob(Request):
     params: StrictModel = Field(default_factory=StrictModel)
 
 
-JobRequest = Annotated[LabelJob | RankJob | WriteJob | MediaJob, Field(discriminator="type")]
+Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class Word(StrictModel):
+    w: str = Field(min_length=1)
+    s: Seconds
+    e: Seconds
+    c: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.e < self.s:
+            raise ValueError("Word ends before its start")
+        return self
+
+
+class SignalParams(StrictModel):
+    words: list[Word] | None = None
+    chat: list[Seconds] | None = None
+
+
+class SignalJob(Request):
+    type: Literal["signals"]
+    paths: list[str] = Field(min_length=2, max_length=2, description="Ingest WAV, then proxy MP4")
+    params: SignalParams
+
+
+JobRequest = Annotated[LabelJob | RankJob | WriteJob | MediaJob | SignalJob, Field(discriminator="type")]
 
 
 class Accepted(BaseModel):
