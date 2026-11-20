@@ -64,10 +64,11 @@ class JsonProvider:
             except (httpx.HTTPError, TimeoutError):
                 raise ProviderError("Provider request failed or timed out") from None
 
-    async def label_frames(self, frames, prompt, schema):
+    async def label_frames(self, frames, prompt, schema, adapter=None):
         if schema.get("type") != "object":
             raise ValueError("Label output must be an object")
-        adapter = TypeAdapter(schema_type(schema))
+        if adapter is None:
+            adapter = TypeAdapter(schema_type(schema))
         return await self.validated("label_frames", prompt, frames, schema, adapter)
 
     async def rank(self, items, instructions):

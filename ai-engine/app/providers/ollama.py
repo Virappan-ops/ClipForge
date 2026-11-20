@@ -1,7 +1,8 @@
 import asyncio
-from base64 import b64encode
 
 from .base import JsonProvider, ProviderError
+
+VISION_BLOCKED = "Local Ollama vision unavailable until a shared GPU lock exists"
 
 
 class OllamaProvider(JsonProvider):
@@ -17,12 +18,12 @@ class OllamaProvider(JsonProvider):
         return [item["name"] for item in response.json()["models"]]
 
     async def generate(self, operation, prompt, frames, schema):
-        model = self.models["vision" if operation == "label_frames" else "text"]
+        if operation == "label_frames" or frames:
+            raise ProviderError(VISION_BLOCKED)
+        model = self.models["text"]
         if not model:
             raise ProviderError("Ollama model is unconfigured for this task")
         message = {"role": "user", "content": prompt}
-        if frames:
-            message["images"] = [b64encode(frame).decode("ascii") for frame in frames]
         async with self.lock:
             response = await self.client.post(self.url + "/api/chat", json={
                 "model": model, "messages": [message], "format": schema,

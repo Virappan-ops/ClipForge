@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from app.providers.base import ProviderError
+from app.providers.gemini import GeminiProvider
 from app.providers.ollama import OllamaProvider
 from app.providers.router import Router
 from app.schemas import WriteJob
@@ -14,13 +15,12 @@ def test_label_validates_schema_and_retries_once():
     responses = iter(['{"score":"wrong"}', '{"score":3}'])
     def reply(request):
         body = json.loads(request.content)
-        assert request.url.path == "/api/chat"
-        assert body["messages"][0]["images"] == ["YWJj"]
-        assert body["model"] == "vision" and body["keep_alive"] == 0
-        return httpx.Response(200, json={"message": {"content": next(responses)}})
+        assert request.url.path.endswith("/vision:generateContent")
+        assert body["contents"][0]["parts"][1]["inlineData"]["data"] == "YWJj"
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": next(responses)}]}}]})
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-            provider = OllamaProvider(client, "http://local", "vision", None)
+            provider = GeminiProvider(client, "fixture", "vision")
             assert await provider.label_frames([b"abc"], "label", {"type": "object",
                 "properties": {"score": {"type": "integer"}}, "required": ["score"]}) == {"score": 3}
     asyncio.run(scenario())

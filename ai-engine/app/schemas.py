@@ -93,7 +93,29 @@ class SignalJob(Request):
     params: SignalParams
 
 
-JobRequest = Annotated[LabelJob | RankJob | WriteJob | MediaJob | SignalJob, Field(discriminator="type")]
+class CandidateWindow(StrictModel):
+    start: Seconds
+    end: Seconds
+    score: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.end <= self.start:
+            raise ValueError("Expected a nonempty candidate window")
+        return self
+
+
+class VisionParams(StrictModel):
+    windows: list[CandidateWindow]
+
+
+class VisionJob(Request):
+    type: Literal["vision_labels"]
+    paths: list[str] = Field(min_length=1, max_length=1)
+    params: VisionParams
+
+
+JobRequest = Annotated[LabelJob | RankJob | WriteJob | MediaJob | SignalJob | VisionJob, Field(discriminator="type")]
 
 
 class Accepted(BaseModel):

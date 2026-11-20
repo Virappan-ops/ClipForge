@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .base import ProviderError
 from .gemini import GeminiProvider
-from .ollama import OllamaProvider
+from .ollama import VISION_BLOCKED, OllamaProvider
 
 
 def configured(name):
@@ -40,6 +40,7 @@ class Router:
                            ("write", "WRITE_PROVIDER")]}
         self.root = (Path(__file__).resolve().parents[3] / (configured("MEDIA_ROOT") or "media")).resolve()
         self.cache = OrderedDict()
+        self.vision_cache = OrderedDict()
 
     async def execute(self, job):
         provider_name = self.selection[job.type]
@@ -60,12 +61,20 @@ class Router:
             args = (params.items, params.instructions)
         else:
             args = (params.task, params.context, params.style)
+        return await self.dispatch(provider_name, job.type, args, key)
+
+    async def dispatch(self, provider_name, operation, args, key=None):
         if provider_name == "gemini":
             try:
-                return await self._cached_call(self.gemini, job.type, args, key)
-            except ProviderError:
-                pass
-        return await self._cached_call(self.ollama, job.type, args, key)
+                return await self._cached_call(self.gemini, operation, args, key)
+            except ProviderError as exc:
+                if operation == "label_frames":
+                    raise ProviderError(f"{exc}. {VISION_BLOCKED}") from exc
+        elif provider_name != "ollama":
+            raise ProviderError("Invalid provider selection")
+        if operation == "label_frames":
+            raise ProviderError(VISION_BLOCKED)
+        return await self._cached_call(self.ollama, operation, args, key)
 
     async def _cached_call(self, provider, operation, args, key):
         result = await getattr(provider, operation)(*args)

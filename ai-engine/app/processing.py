@@ -1,9 +1,10 @@
 import asyncio
 from pathlib import Path
 
+from .gta_intelligence.vision import label_windows
 from .providers.base import ProviderError
 from .scenes import detect_scenes
-from .schemas import MediaJob, SignalJob
+from .schemas import MediaJob, SignalJob, VisionJob
 from .signals import compute_signals
 from .transcription import transcribe
 
@@ -30,6 +31,9 @@ def process_media(root, request):
 
 
 async def execute_job(router, request):
+    if isinstance(request, VisionJob):
+        proxy = media_path(router.root, request.paths[0], ".mp4")
+        return await label_windows(router, proxy, request.params.windows)
     if isinstance(request, (MediaJob, SignalJob)):
         return await asyncio.to_thread(process_media, router.root, request)
     return await router.execute(request)

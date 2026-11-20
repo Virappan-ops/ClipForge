@@ -1,0 +1,16 @@
+[
+  {"id": "police_chase", "tier": "B", "signals": ["vision", "audio", "motion"], "min": 15, "target": [25, 40], "max": 55, "pre": 3, "post": 3},
+  {"id": "police_escape", "tier": "B", "signals": ["vision", "motion"], "min": 12, "target": [20, 35], "max": 50, "pre": 4, "post": 3},
+  {"id": "car_crash", "tier": "A", "signals": ["audio", "motion", "vision"], "min": 6, "target": [8, 15], "max": 25, "pre": 3, "post": 3},
+  {"id": "shootout", "tier": "A", "signals": ["audio", "motion", "vision"], "min": 10, "target": [15, 30], "max": 45, "pre": 3, "post": 3},
+  {"id": "explosion", "tier": "A", "signals": ["audio", "motion"], "min": 5, "target": [6, 12], "max": 20, "pre": 2, "post": 3},
+  {"id": "stunt_drift", "tier": "B", "signals": ["vision", "motion"], "min": 8, "target": [10, 20], "max": 35, "pre": 2, "post": 2},
+  {"id": "supercar_showcase", "tier": "B", "signals": ["vision"], "min": 8, "target": [10, 20], "max": 30, "pre": 1, "post": 2},
+  {"id": "funny_npc", "tier": "C", "signals": ["vision", "transcript", "audio"], "min": 8, "target": [10, 20], "max": 30, "pre": 3, "post": 3},
+  {"id": "unexpected_incident", "tier": "C", "signals": ["audio", "vision", "transcript"], "min": 8, "target": [10, 25], "max": 40, "pre": 3, "post": 3},
+  {"id": "story_dialogue", "tier": "C", "signals": ["transcript"], "min": 15, "target": [20, 40], "max": 55, "pre": 1, "post": 2},
+  {"id": "emotional_scene", "tier": "C", "signals": ["transcript", "vision"], "min": 15, "target": [20, 40], "max": 55, "pre": 1, "post": 2},
+  {"id": "cinematic_environment", "tier": "C", "signals": ["vision"], "min": 8, "target": [10, 20], "max": 30, "pre": 0, "post": 1},
+  {"id": "streamer_reaction", "tier": "A/B", "signals": ["audio", "transcript"], "min": 8, "target": [10, 25], "max": 40, "pre": 2, "post": 2},
+  {"id": "discovery_easter_egg", "tier": "C", "signals": ["transcript", "vision"], "min": 12, "target": [15, 35], "max": 55, "pre": 3, "post": 3}
+]
