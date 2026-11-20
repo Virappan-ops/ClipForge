@@ -2,6 +2,8 @@
 
 ## Decisions (record URL + date for every external fact)
 
+- 2026-11-20 — T11b caps the bearer-authenticated proxy response at 128 MiB in the frontend. It checks `Content-Length` before reading and counts response bytes as they arrive. The player starts after the full Blob download. [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
+
 - 2026-11-20 — Approved T11a storage deviation from Section 7. Signal JSON lives in MongoDB as `SignalSet.artifact` in place of `SignalSet.filePath`. Persistence rejects artifacts over the 15 MiB BSON safety budget before writing them.
 
 - T10 reuses the input and provider contracts verified 2026-11-19: [faster-whisper word timestamps](https://github.com/SYSTRAN/faster-whisper), [PySceneDetect scene times](https://www.scenedetect.com/docs/latest/api.html) and [Ollama chat](https://docs.ollama.com/api/chat). Only frames supporting the selected event contribute vision intensity/confidence. All sampled frames count toward the fit denominator. A busy GPU lock skips reranking immediately.
@@ -50,3 +52,4 @@
 | T09 | 2026-11-20 | IN REVIEW | Versioned GTA prompt and 14-event taxonomy, candidate-window sampling, validated per-frame labels and bounded cache. Offline pytest 29/29, Ruff and pip check passed, including mocked vision-provider checks and the 160/161 unique-frame boundary. | No live inference. GTA label quality on owner footage is untested. |
 | T09.5 | 2026-11-20 | IN REVIEW | Offline pytest 36/36, backend tests 60/60, Ruff, ESLint, pip check and isolated Redis two-client contract passed. Direct and fallback local Ollama inference require shared ownership. | Production lock uninitialized by this task. Manual recovery only. No running Node wrapper callers. CUDA remains blocked; live GPU checks NOT RUN. |
 | T10 | 2026-11-20 | IN REVIEW | Suggested Moments, observed-weight scoring, top-15 text rerank and word-safe clip boundaries. Ruff, offline pytest (48/48), pip check and the isolated Redis contract passed. | Live inference NOT RUN. Rerank quality and GTA label quality are untested. T08 smoke used synthetic timed words because the complete T07 transcript was unavailable. |
+| T11b | 2026-11-20 | IN REVIEW | Browser acceptance passed on synthetic footage only before the playback cap. The test did not record the actual proxy byte size. Frontend tests verified the 128 MiB cap and request abort. | Vision and rerank remain unavailable. Frontend build passed with a non-blocking chunk-size warning (528.55 kB minified entry chunk). |

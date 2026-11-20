@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import HealthPage from './pages/health/Page.jsx';
@@ -8,6 +8,7 @@ import DashboardPage from './pages/dashboard/Page.jsx';
 import './styles/tokens.css';
 
 const queryClient = new QueryClient();
+const AiStudioPage = lazy(() => import('./pages/ai-studio/Page.jsx'));
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -18,6 +19,9 @@ createRoot(document.getElementById('root')).render(
           <Route path="/health" element={<HealthPage />} />
           <Route path="/videos" element={<VideoLibraryPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/ai-studio/:videoId?" element={
+            <Suspense fallback={<p role="status">Loading AI Studio…</p>}><AiStudioPage /></Suspense>
+          } />
         </Routes>
       </BrowserRouter>
     </QueryClientProvider>

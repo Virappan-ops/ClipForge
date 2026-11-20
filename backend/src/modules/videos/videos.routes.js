@@ -11,11 +11,13 @@ import { upload, probeVideo, removeStoredFile, removeQuarantinedFile,
   releaseActiveUpload } from './videos.storage.js';
 import { deleteVideoForUser } from './videos.delete.js';
 import { createIngestOutbox } from '../../jobs/ingestOutbox.js';
+import { requireStreamAuth, streamVideoProxy } from './videos.stream.js';
 
 export function createVideoRouter({ uploadMiddleware = upload, unlinkFile, renameFile } = {}) {
 const videoRouter = Router();
 const removeQuarantine = unlinkFile ? (filePath, operationId) =>
   removeQuarantinedFile(filePath, operationId, { unlinkFile }) : removeQuarantinedFile;
+videoRouter.get('/:id/stream', requireStreamAuth, requireOwned(Video), streamVideoProxy);
 videoRouter.use(requireAuth);
 
 const permissionFields = z.object({
