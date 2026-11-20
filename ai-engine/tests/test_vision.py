@@ -11,7 +11,6 @@ from app.gta_intelligence import vision
 from app.main import create_app
 from app.providers.base import ProviderError
 from app.providers.gemini import GeminiProvider
-from app.providers.ollama import OllamaProvider
 from app.schemas import CandidateWindow
 
 LABEL = {"event": "funny_npc", "intensity": 2, "confidence": 0.3, "visible": ["minimap"],
@@ -109,7 +108,7 @@ def test_strict_label(field, value):
 
 
 @pytest.mark.parametrize("provider", ["ollama", "gemini"])
-def test_dispatch_blocks_local_vision_and_fallback(proxy, monkeypatch, provider):
+def test_dispatch_blocks_local_vision_and_fallback(proxy, monkeypatch, provider, mock_gpu):
     monkeypatch.setenv("LABEL_PROVIDER", provider)
     calls = []
 
@@ -118,16 +117,15 @@ def test_dispatch_blocks_local_vision_and_fallback(proxy, monkeypatch, provider)
         return json.dumps({**LABEL, "notes": "word " * 16})
 
     monkeypatch.setattr(GeminiProvider, "generate", invalid)
-    monkeypatch.setattr(OllamaProvider, "label_frames", lambda *a: pytest.fail("Local dispatch"))
+    monkeypatch.setenv("OLLAMA_VISION_MODEL", "mock-vision")
+    mock_gpu.append("another owner")
 
     async def check(api, router):
         status = await terminal(api, await submit(api, body(2)))
-        assert status["state"] == "failed" and "shared GPU lock" in status["error"]
-        if provider == "gemini":
-            assert "after one retry" in status["error"]
+        assert status["state"] == "failed" and "Shared GPU lock: busy" in status["error"]
         assert len(calls) == (2 if provider == "gemini" else 0)
         assert not router.vision_cache
-        with pytest.raises(ProviderError, match="shared GPU lock"):
+        with pytest.raises(ProviderError, match="Shared GPU lock"):
             await router.ollama.generate("label_frames", "", [b"frame"], {})
 
     asyncio.run(scenario(check))

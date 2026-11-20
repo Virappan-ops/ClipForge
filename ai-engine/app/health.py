@@ -3,6 +3,7 @@ import subprocess
 
 import httpx
 
+from .providers.base import ProviderError
 from .schemas import Health, ProviderHealth
 
 
@@ -37,4 +38,10 @@ async def health(router):
     ollama, gemini, memory = await asyncio.gather(
         probe(router.ollama), probe(router.gemini, bool(router.gemini.key)),
         asyncio.to_thread(gpu_memory))
+    if ollama.status == "available":
+        try:
+            if await router.ollama.gpu_lock.command("status") != "idle":
+                ollama.status = "unavailable"
+        except ProviderError:
+            ollama.status = "unavailable"
     return Health(providers={"ollama": ollama, "gemini": gemini}, gpuMemoryMiB=memory)

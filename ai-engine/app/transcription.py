@@ -8,7 +8,7 @@ from .providers.base import ProviderError
 def transcribe(path):
     device = os.getenv("WHISPER_DEVICE", "auto").strip().lower()
     if device == "cuda":
-        raise ProviderError("CUDA requires a shared GPU lock across analysis and rendering")
+        raise ProviderError("CUDA is disabled until its executor can confirm completion under the shared GPU lock")
     if device not in {"auto", "cpu"}:
         raise ProviderError("WHISPER_DEVICE must be auto, cpu, or cuda")
     name = os.getenv("WHISPER_MODEL", "").strip() or "small"

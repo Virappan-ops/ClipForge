@@ -9,6 +9,10 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 
+def redis_url():
+    return os.getenv("REDIS_URL") or "redis://127.0.0.1:6379"
+
+
 def listen_address():
     """Return the validated host and port from AI_ENGINE_URL."""
     value = os.getenv("AI_ENGINE_URL", "http://127.0.0.1:8000")

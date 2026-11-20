@@ -4,6 +4,7 @@ import json
 import httpx
 import pytest
 
+from app.gpu_lock import GpuLock
 from app.providers.base import ProviderError
 from app.providers.gemini import GeminiProvider
 from app.providers.ollama import OllamaProvider
@@ -27,7 +28,7 @@ def test_label_validates_schema_and_retries_once():
 
 
 @pytest.mark.parametrize("local", [None, "text"])
-def test_gemini_timeout_fallback(monkeypatch, local):
+def test_gemini_timeout_fallback(monkeypatch, local, mock_gpu):
     monkeypatch.setenv("GEMINI_MODEL", "remote")
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("WRITE_PROVIDER", "gemini")
@@ -40,10 +41,11 @@ def test_gemini_timeout_fallback(monkeypatch, local):
             assert data["generationConfig"]["responseMimeType"] == "application/json"
             assert request.headers["x-goog-api-key"] == "test"
             raise httpx.ReadTimeout("test")
-        return httpx.Response(200, json={"message": {"content": '{"caption":"sample"}'}})
+        assert mock_gpu
+        return httpx.Response(200, json={"done": True, "message": {"content": '{"caption":"sample"}'}})
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-            router = Router(client)
+            router = Router(client, GpuLock(None))
             job = WriteJob(type="write", videoId="v", params={"task": "caption", "context": {},
                 "style": "plain", "cache": {"videoHash": "a"*64, "timestamp": 0, "promptVersion": "1"}})
             if local:
@@ -57,14 +59,15 @@ def test_gemini_timeout_fallback(monkeypatch, local):
     asyncio.run(scenario())
 
 
-def test_invalid_rank_output_stops_after_two_attempts():
+def test_invalid_rank_output_stops_after_two_attempts(mock_gpu):
     calls = []
     def reply(request):
         calls.append(1)
-        return httpx.Response(200, json={"message": {"content": "invalid"}})
+        assert mock_gpu
+        return httpx.Response(200, json={"done": True, "message": {"content": "invalid"}})
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
             with pytest.raises(ProviderError, match="one retry"):
-                await OllamaProvider(client, "http://local", None, "text").rank([], "rank")
+                await OllamaProvider(client, "http://local", None, "text", GpuLock(None)).rank([], "rank")
     asyncio.run(scenario())
     assert len(calls) == 2

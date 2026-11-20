@@ -5,7 +5,12 @@ from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
+from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 
+from .core.settings import redis_url
+from .gpu_lock import GpuLock
 from .health import health as provider_health
 from .jobs import Jobs
 from .processing import execute_job
@@ -17,13 +22,19 @@ def create_app(transport=None):
     @asynccontextmanager
     async def lifespan(api):
         async with httpx.AsyncClient(timeout=30, transport=transport, trust_env=False) as client:
-            router = Router(client)
+            redis = Redis.from_url(redis_url(),
+                                   decode_responses=True, socket_timeout=3, socket_connect_timeout=3,
+                                   retry=Retry(NoBackoff(), 0))
+            if int(redis.connection_pool.connection_kwargs.get("db", 0)) != 0:
+                raise ValueError("GPU coordination requires Redis DB 0")
+            router = Router(client, GpuLock(redis))
             api.state.router = router
             api.state.jobs = Jobs(lambda request: execute_job(router, request))
             try:
                 yield
             finally:
                 await api.state.jobs.close()
+                await redis.aclose()
 
     api = FastAPI(title="ClipForge AI engine", lifespan=lifespan)
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .base import ProviderError
 from .gemini import GeminiProvider
-from .ollama import VISION_BLOCKED, OllamaProvider
+from .ollama import OllamaProvider
 
 
 def configured(name):
@@ -31,9 +31,9 @@ def load_frames(root, paths):
 
 
 class Router:
-    def __init__(self, client):
+    def __init__(self, client, gpu_lock=None):
         self.ollama = OllamaProvider(client, configured("OLLAMA_URL") or "http://localhost:11434",
-                                     configured("OLLAMA_VISION_MODEL"), configured("OLLAMA_TEXT_MODEL"))
+                                     configured("OLLAMA_VISION_MODEL"), configured("OLLAMA_TEXT_MODEL"), gpu_lock)
         self.gemini = GeminiProvider(client, configured("GEMINI_API_KEY"), configured("GEMINI_MODEL"))
         self.selection = {op: configured(var) or "ollama" for op, var in
                           [("label_frames", "LABEL_PROVIDER"), ("rank", "RANK_PROVIDER"),
@@ -67,13 +67,10 @@ class Router:
         if provider_name == "gemini":
             try:
                 return await self._cached_call(self.gemini, operation, args, key)
-            except ProviderError as exc:
-                if operation == "label_frames":
-                    raise ProviderError(f"{exc}. {VISION_BLOCKED}") from exc
+            except ProviderError:
+                pass
         elif provider_name != "ollama":
             raise ProviderError("Invalid provider selection")
-        if operation == "label_frames":
-            raise ProviderError(VISION_BLOCKED)
         return await self._cached_call(self.ollama, operation, args, key)
 
     async def _cached_call(self, provider, operation, args, key):

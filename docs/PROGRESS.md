@@ -2,6 +2,9 @@
 
 ## Decisions (record URL + date for every external fact)
 
+- 2026-11-20: T09.5 uses one Redis DB 0 hash with token-checked Lua transitions, Redis server time and the [server run ID](https://redis.io/docs/latest/commands/info/). A 60 s heartbeat deadline seals expired ownership for offline review. Ollama release requires a [completed chat response](https://docs.ollama.com/api/chat). Python pins [redis 8.1.0](https://pypi.org/project/redis/8.1.0/); Node reuses ioredis 6.0.0.
+- T11 planning must include Node-owned MongoDB persistence of suggested Moments returned by the AI engine.
+
 - 2026-11-20: T09 blocks local vision and Gemini-to-Ollama vision fallback until a shared GPU lock exists. Windows CPU-only controls remain unverified; `ollama ps` placement check NOT RUN. [Ollama hardware controls](https://docs.ollama.com/gpu) and [placement reporting](https://docs.ollama.com/faq). The owner installed [qwen2.5vl:3b](https://ollama.com/library/qwen2.5vl:3b).
 
 - 2026-11-19: T08 pins [NumPy 2.5.5](https://pypi.org/project/numpy/2.5.5/) for [real-input FFT](https://numpy.org/doc/stable/reference/generated/numpy.fft.rfft.html) and uses [OpenCV VideoCapture](https://docs.opencv.org/4.x/d8/dfe/classcv_1_1VideoCapture.html) on the ingest proxy. The provisional curve renormalizes observed audio, transcript and motion weights. Chat is reported separately.
@@ -41,3 +44,4 @@
 | T07 | 2026-11-19 | IN REVIEW | pip check and Ruff passed. Offline pytest passed 11/11, including real WAV decoding. Cached small model on CPU produced 14 words with valid timestamps and confidences. Prior proxy test found scenes at 0–3, 3–6 and 6–9 seconds. | Shared GPU lock remains open. Accuracy on owner footage is untested. |
 | T08 | 2026-11-19 | IN REVIEW | Ruff, pip check and offline pytest (16/16) passed. One signals job on the retained 9 s proxy and 6.328 s WAV with synthetic timed words returned nine bins and one 0–8 s candidate (0.795992). | Full T07 transcript unavailable. Candidate quality on owner footage is untested. |
 | T09 | 2026-11-20 | IN REVIEW | Versioned GTA prompt and 14-event taxonomy, candidate-window sampling, validated per-frame labels and bounded cache. Offline pytest 29/29, Ruff and pip check passed, including mocked vision-provider checks and the 160/161 unique-frame boundary. | No live inference. GTA label quality on owner footage is untested. |
+| T09.5 | 2026-11-20 | IN REVIEW | Offline pytest 36/36, backend tests 60/60, Ruff, ESLint, pip check and isolated Redis two-client contract passed. Direct and fallback local Ollama inference require shared ownership. | Production lock uninitialized by this task. Manual recovery only. No running Node wrapper callers. CUDA remains blocked; live GPU checks NOT RUN. |

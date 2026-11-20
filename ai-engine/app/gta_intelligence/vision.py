@@ -10,7 +10,6 @@ import cv2
 from pydantic import Field, TypeAdapter, field_validator
 
 from ..providers.base import ProviderError
-from ..providers.ollama import VISION_BLOCKED
 from ..schemas import StrictModel
 
 HERE = Path(__file__).resolve().parent
@@ -96,8 +95,6 @@ async def label_windows(router, proxy, windows):
     limit = CONFIG["max_frames_per_job"]
     samples = await asyncio.to_thread(plan_frames, proxy, windows, limit)
     provider = router.selection["label_frames"]
-    if samples and provider == "ollama":
-        raise ProviderError(VISION_BLOCKED)
     digest = await asyncio.to_thread(proxy_hash, proxy)
     cache = router.vision_cache
     labels = []

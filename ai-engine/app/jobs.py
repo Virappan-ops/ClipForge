@@ -16,7 +16,7 @@ class Jobs:
     def submit(self, request):
         job_id = uuid4()
         self.states[job_id] = Status(state="queued", progress=0)
-        task = asyncio.create_task(self.run(job_id, request))
+        task = asyncio.create_task(self.run(job_id, request), name=str(job_id))
         self.tasks[job_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(job_id, None))
         return Accepted(jobId=job_id)
