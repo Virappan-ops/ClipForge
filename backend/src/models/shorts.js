@@ -10,6 +10,13 @@ const shortSchema = ownedSchema({
   description: String,
   hashtags: [String],
   status: String,
+  sourceStart: Number,
+  sourceEnd: Number,
+  delivery: Number,
+  attempt: Number,
+  attemptToken: String,
+  retiredTokens: [String],
+  renderError: String,
   renderPath: String,
   thumbPath: String,
   duration: Number,
@@ -20,6 +27,7 @@ const shortSchema = ownedSchema({
   sourceCreator: String,
   sourceUrl: String,
 });
+shortSchema.index({ userId: 1, momentId: 1 }, { unique: true, partialFilterExpression: { delivery: { $exists: true } } });
 export const Short = mongoose.model('Short', shortSchema);
 
 const editSchema = ownedSchema({
@@ -28,6 +36,7 @@ const editSchema = ownedSchema({
   edl: Schema.Types.Mixed,
   assets: [Schema.Types.Mixed],
 });
+editSchema.index({ userId: 1, shortId: 1, version: 1 }, { unique: true });
 export const Edit = mongoose.model('Edit', editSchema);
 
 const assetSchema = ownedSchema({

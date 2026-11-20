@@ -1,15 +1,17 @@
 import { startIngestWorker } from './ingestWorker.js';
 import { startAnalysisWorker } from './analysisWorker.js';
+import { startRenderWorker } from './renderWorker.js';
 
 let shuttingDown = false;
-let closeIngest, closeAnalysis, analysisStartup, restartAnalysis;
+let closeIngest;
+const startups = new Set(), timers = new Set(), closers = [];
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  clearTimeout(restartAnalysis);
+  for (const timer of timers) clearTimeout(timer);
   try {
-    await analysisStartup;
-    await closeAnalysis?.();
+    await Promise.allSettled(startups);
+    await Promise.allSettled(closers.map(close => close()));
   }
   finally {
     await closeIngest?.();
@@ -17,16 +19,22 @@ async function shutdown() {
   }
 }
 
-function launchAnalysis() {
-  analysisStartup = startAnalysisWorker().then((close) => { closeAnalysis = close; }).catch((error) => {
-    console.error('Analysis worker startup failed:', error.message);
-    if (!shuttingDown) restartAnalysis = setTimeout(launchAnalysis, 5000);
+function launch(start) {
+  const startup = start().then(close => closers.push(close)).catch(error => {
+    console.error(start.name, 'startup failed:', error.message);
+    if (!shuttingDown) {
+      const timer = setTimeout(() => { timers.delete(timer); launch(start); }, 5000);
+      timers.add(timer);
+    }
   });
+  startups.add(startup);
+  void startup.finally(() => startups.delete(startup));
 }
 
 try {
   closeIngest = await startIngestWorker();
-  launchAnalysis();
+  launch(startAnalysisWorker);
+  launch(startRenderWorker);
 } catch (error) { console.error('Ingest worker startup failed:', error); process.exitCode = 1; }
 process.on('SIGINT', () => { void shutdown(); });
 process.on('SIGTERM', () => { void shutdown(); });

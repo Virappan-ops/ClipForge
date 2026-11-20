@@ -9,6 +9,7 @@ import './styles/tokens.css';
 
 const queryClient = new QueryClient();
 const AiStudioPage = lazy(() => import('./pages/ai-studio/Page.jsx'));
+const ShortsPage = lazy(() => import('./pages/shorts/Page.jsx'));
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -19,6 +20,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/health" element={<HealthPage />} />
           <Route path="/videos" element={<VideoLibraryPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/shorts" element={<Suspense fallback={<p>Loading Shorts…</p>}><ShortsPage /></Suspense>} />
           <Route path="/ai-studio/:videoId?" element={
             <Suspense fallback={<p role="status">Loading AI Studio…</p>}><AiStudioPage /></Suspense>
           } />

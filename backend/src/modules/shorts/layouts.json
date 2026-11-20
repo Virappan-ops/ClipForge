@@ -1,0 +1,5 @@
+{
+  "gameplay_full": [{"src":"game","srcRect":"centerCrop","dstRect":[0,0,1080,1920],"shape":"rect","border":0}],
+  "blur_fill": [{"src":"game","srcRect":"centerCrop","dstRect":[0,0,1080,1920],"shape":"rect","border":0,"blur":24},{"src":"game","srcRect":"fit","dstRect":[0,0,1080,1920],"shape":"rect","border":0}]
+}
+

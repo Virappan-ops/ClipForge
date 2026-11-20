@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { before, after } from 'node:test';
+import mongoose from 'mongoose';
+import request from 'supertest';
+
+const database = 'clipforge_shorts_test_' + randomUUID().replaceAll('-', '');
+process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/' + database;
+process.env.JWT_ACCESS_SECRET = randomUUID();
+process.env.JWT_REFRESH_SECRET = randomUUID();
+const { app } = await import('../src/app.js');
+const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
+const { Video, Moment } = await import('../src/models/media.js');
+const { User } = await import('../src/models/user.js');
+const { Short, Edit } = await import('../src/models/shorts.js');
+const { dispatchRenders, processRender } = await import('../src/jobs/renderWorker.js');
+const { originalPath, attemptPath, renderArguments, renderMedia, verifyOutput } = await import('../src/modules/shorts/shorts.media.js');
+
+let directory, sourceRoot, paths, owner, outsider;
+before(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), 'clipforge-shorts-'));
+  sourceRoot = path.join(directory, 'uploads');
+  paths = { root: path.join(directory, 'renders') };
+  await mkdir(sourceRoot);
+  await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 3000 });
+  await Promise.all([Short.init(), Edit.init()]);
+  [owner, outsider] = await User.create(['a','b'].map(name => ({ name, email: name+'@example.test', passwordHash: 'test' })));
+});
+after(async () => {
+  try { if (mongoose.connection.name === database) await mongoose.connection.dropDatabase(); }
+  finally { await mongoose.disconnect(); if (directory) await rm(directory, { recursive: true, force: true }); }
+});
+const metadata = { format: { duration: '5' }, streams: [
+  { codec_type: 'video', index: 0, duration: '5' }, { codec_type: 'audio', index: 1 },
+] };
+const valid = { format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2' }, streams: [{ codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, duration: '1' },
+  { codec_type: 'audio', codec_name: 'aac', duration: '1' }] };
+const edl = { layout: 'gameplay_full', start: 1, end: 2 };
+async function fixture(state = 'confirmed') {
+  const filePath = path.join(sourceRoot,randomUUID()+'.mp4');
+  await writeFile(filePath,'synthetic placeholder');
+  const video = await Video.create({ userId: owner._id, title: 'Synthetic', sourceType: 'upload', filePath,
+    meta: { duration: 200 }, proxyPath: path.join(sourceRoot,'never-render-proxy.mp4') });
+  const moment = await Moment.create({ userId: owner._id, videoId: video._id, state, start: 1, end: 2 });
+  const auth = { Authorization: 'Bearer ' + await signAccessToken(owner._id) };
+  const foreign = { Authorization: 'Bearer ' + await signAccessToken(outsider._id) };
+  const url = '/api/moments/' + moment.id + '/shorts';
+  return { auth, foreign, url, moment, video };
+}
+async function approved() {
+  const { auth, url, video } = await fixture();
+  const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);
+  await request(app).post('/api/shorts/'+short.id+'/approve').set(auth).send({ delivery: 0 }).expect(200);
+  return { auth, video, id: short.id, job: { data: { shortId: short.id, userId: owner.id, attempt: 1, delivery: 1 } } };
+}
+
+test('only owned confirmed Moments produce a single resumable Short and versioned Edit', async () => {
+  const { auth, foreign, url, moment } = await fixture('suggested');
+  await request(app).post(url).set(foreign).send({}).expect(404);
+  await request(app).post(url).set(auth).send({}).expect(409);
+  await Moment.updateOne({ _id: moment._id, userId: owner._id }, { state: 'rejected' });
+  await request(app).post(url).set(auth).send({}).expect(409);
+  await Moment.updateOne({ _id: moment._id, userId: owner._id }, { state: 'confirmed' });
+  await request(app).post(url).set(auth).send({ layout: 'unknown' }).expect(400);
+  const create = () => request(app).post(url).set(auth).send({ layout: 'blur_fill' }).expect(201);
+  const [a,b] = await Promise.all([create(),create()]);
+  assert.equal(a.body.short.id,b.body.short.id);
+  const id = a.body.short.id;
+  const edits = await Edit.find({ userId: owner._id, shortId: id }).lean();
+  assert.equal(edits.length,1);
+  assert.deepEqual([edits[0].edl.start, edits[0].edl.end, edits[0].edl.layout],[1,2,'blur_fill']);
+  assert.deepEqual((await request(app).get('/api/shorts').set(foreign).expect(200)).body.shorts,[]);
+  for (const action of ['approve','retry','reject']) {
+    await request(app).post('/api/shorts/'+id+'/'+action).set(foreign).send({ delivery: 0 }).expect(404);
+  }
+  await request(app).get('/api/shorts/'+id+'/file').set(foreign).expect(404);
+  await request(app).post('/api/shorts/'+id+'/reject').set(auth).send({ delivery: 0 }).expect(200);
+  await request(app).post('/api/shorts/'+id+'/approve').set(auth).send({ delivery: 0 }).expect(409);
+});
+
+test('FFmpeg uses bounded original inputs, CPU layouts and normalized trimmed audio or silent AAC', () => {
+  for (const layout of ['gameplay_full','blur_fill']) {
+    for (const streams of [metadata.streams,metadata.streams.slice(0,1)]) {
+      const args = renderArguments('original.mp4',{ ...edl, layout },{ ...metadata, streams },'attempt.mp4');
+      assert.equal(args[args.indexOf('-i')+1],'original.mp4');
+      assert.equal(args[args.indexOf('-ss')+1],'1');
+      assert.equal(args[args.indexOf('-c:v')+1],'libx264');
+      assert.equal(args[args.indexOf('-c:a')+1],'aac');
+      assert.equal(args.includes('anullsrc=r=48000:cl=stereo'),streams.length === 1);
+      assert.equal(args[args.lastIndexOf('-map')+1],streams.length === 1 ? '1:a:0' : '0:1');
+      assert.match(args[args.indexOf('-af')+1], /atrim=duration=1,loudnorm,aresample=48000,apad,atrim=duration=1/);
+      assert.equal(args[args.lastIndexOf('-t')+1],'1');
+      assert.equal(args[args.indexOf('-filter_complex')+1].includes('gblur'),layout === 'blur_fill');
+    }
+  }
+  assert.throws(() => renderArguments('s',{ ...edl,end: 6 },metadata,'o'),/timeline/);
+});
+
+test('source and destination validation reject traversal, derived files and escaping directories', async () => {
+  const { video } = await fixture();
+  assert.equal(await originalPath(video,sourceRoot),video.filePath);
+  for (const filePath of [video.proxyPath, path.join(directory,randomUUID()+'.mp4'),
+    sourceRoot+path.sep+'..'+path.sep+'uploads'+path.sep+path.basename(video.filePath)]) {
+    await assert.rejects(originalPath({ filePath },sourceRoot),/original upload/);
+  }
+  const link = path.join(directory,'linked-renders');
+  await symlink(sourceRoot, link, 'junction');
+  await assert.rejects(attemptPath({ userId: owner.id, _id: video.id },randomUUID(),{ root: link,create:true }),/Unsafe/);
+  await assert.rejects(attemptPath({ userId: '..', _id: video.id },randomUUID(),paths),/identity/);
+});
+
+test('output verification checks both stream durations, codecs, dimensions and absence of subtitles', () => {
+  verifyOutput(valid,1);
+  for (const patch of [{ duration: '1.101' },{ duration: '0.899' },{ duration: 'N/A' }]) {
+    for (const index of [0,1]) {
+      const data = structuredClone(valid);
+      Object.assign(data.streams[index],patch);
+      assert.throws(() => verifyOutput(data,1),/verification/);
+    }
+  }
+  for (const [index,patch] of [[0,{ width:720 }],[0,{height:1080}],[0,{codec_name:'vp9'}],[1,{codec_name:'mp3'}]]) {
+    const data = structuredClone(valid);
+    Object.assign(data.streams[index],patch);
+    assert.throws(() => verifyOutput(data,1));
+  }
+  assert.throws(() => verifyOutput({ ...valid, streams:[...valid.streams,{codec_type:'subtitle'}] },1));
+  assert.throws(() => verifyOutput({ ...valid, format: { format_name: 'matroska' } },1));
+});
+
+test('repeated approval and retry cannot duplicate delivery; failed output is removed on all three attempts', async () => {
+  const { id, auth, job, video } = await approved();
+  const calls = new Map();
+  const queue = { getJobState: async id => calls.has(id) ? 'waiting' : 'unknown',
+    add: async (name,data,options) => {
+      assert.equal(name,'render-short'); assert.ok(!calls.has(options.jobId)); calls.set(options.jobId,data);
+    } };
+  await request(app).post('/api/shorts/'+id+'/approve').set(auth).send({ delivery:0 }).expect(409);
+  await dispatchRenders(queue); await dispatchRenders(queue);
+  assert.deepEqual([...calls.values()].filter(data => data.shortId === id),[job.data]);
+  const execute = async (program,args) => {
+    if (program === 'ffmpeg') { await writeFile(args.at(-1),'invalid attempt'); return ''; }
+    return JSON.stringify(args.at(-1) === video.filePath ? metadata : { streams:[] });
+  };
+  const render = (v,e,d,s) => renderMedia(v,e,d,s,{ execute,sourceRoot });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await assert.rejects(processRender({ data:{ ...job.data,attempt } },{ render,paths }),/verification/);
+    const row = await Short.findOne({ _id:id,userId:owner._id });
+    assert.equal(row.status,'approved'); assert.match(row.renderError,/verification/);
+    assert.equal(row.renderPath,undefined);
+    assert.deepEqual(await readdir(path.join(paths.root,owner.id,id)),[]);
+  }
+  const retry = () => request(app).post('/api/shorts/'+id+'/retry').set(auth).send({ delivery:1 });
+  assert.deepEqual((await Promise.all([retry(),retry()])).map(r=>r.status).sort(),[200,409]);
+  const row = await Short.findOne({ _id:id,userId:owner._id });
+  assert.deepEqual([row.delivery,row.attempt],[2,1]);
+});
+
+test('a displaced worker cannot publish or remove a successor render', async () => {
+  const { id, job } = await approved();
+  const key = { _id:id,userId:owner._id };
+  let staleFile, successorFile;
+  const render = async (_video,_edl,output) => {
+    staleFile = output;
+    await writeFile(output,'old');
+    const token = randomUUID();
+    successorFile = await attemptPath(key,token,paths);
+    await writeFile(successorFile,'verified successor');
+    await Short.updateOne(key,{ status:'ready',attemptToken:token,renderPath:successorFile });
+  };
+  await assert.rejects(processRender(job,{ render,paths }),/ownership changed/);
+  await assert.rejects(access(staleFile),{ code:'ENOENT' });
+  await access(successorFile);
+  assert.equal((await Short.findOne(key)).renderPath,successorFile);
+});
+
+test('successful mocked rendering probes the original then the actual output before ready; replay skips work', async () => {
+  const { job,video,id } = await approved();
+  const calls = [];
+  const execute = async (program,args) => {
+    calls.push([program,args.at(-1)]);
+    if (program === 'ffmpeg') { await writeFile(args.at(-1),'synthetic bytes'); return ''; }
+    return JSON.stringify(args.at(-1) === video.filePath ? metadata : valid);
+  };
+  const render = (v,e,d,s) => renderMedia(v,e,d,s,{ execute,sourceRoot });
+  await processRender(job,{ paths,render });
+  await processRender(job,{ paths,render });
+  const row = await Short.findOne({ _id:id,userId:owner._id });
+  assert.equal(row.status,'ready');
+  assert.deepEqual(calls,[['ffprobe',video.filePath],['ffmpeg',row.renderPath],['ffprobe',row.renderPath]]);
+});
+

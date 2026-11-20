@@ -8,6 +8,7 @@ import TranscriptPanel from '../../components/ai-studio/TranscriptPanel.jsx';
 import VideoPlayer from '../../components/ai-studio/VideoPlayer.jsx';
 import { analysisIsActive, seekVideo, useAiStudio, useProxySource } from '../../hooks/useAiStudio.js';
 import { useVideos } from '../../hooks/useVideos.js';
+import { useCreateShort } from '../../hooks/useShorts.js';
 
 function panelState(query, run, stage) {
   const status = run?.stages.find(({ name }) => name === stage)?.status;
@@ -20,6 +21,7 @@ export default function AiStudioPage() {
   const navigate = useNavigate();
   const { token, signIn, videos, filters, setFilters } = useVideos();
   const studio = useAiStudio(videoId, token);
+  const create = useCreateShort(token);
   const player = useRef(null);
   const [readyUrl, setReadyUrl] = useState(null);
   const [failedUrl, setFailedUrl] = useState(null);
@@ -38,6 +40,7 @@ export default function AiStudioPage() {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-3xl font-semibold">AI Studio</h1>
       <Link to="/videos">Video Library</Link>
+      <Link to="/shorts">Shorts Manager</Link>
     </div>
     {!token && <Panel title="Sign in" loading={signIn.isPending} error={signIn.error}>
       <form className="mt-2 flex flex-wrap gap-2" onSubmit={(event) => {
@@ -92,6 +95,7 @@ export default function AiStudioPage() {
         duration={signalArtifact?.duration} />
       <MomentsPanel {...panelState(moments, analysis, 'score')} moments={moments.data?.moments ?? []}
         mutation={studio.edit} change={studio.edit.mutate}
+        create={create}
         stageReasons={analysis?.stages.filter(({ name, status }) =>
           (name === 'vision' || name === 'rerank') && status === 'unavailable') ?? []} />
     </>}
