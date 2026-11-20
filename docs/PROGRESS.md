@@ -2,6 +2,8 @@
 
 ## Decisions (record URL + date for every external fact)
 
+- 2026-11-20 — Approved T11a storage deviation from Section 7. Signal JSON lives in MongoDB as `SignalSet.artifact` in place of `SignalSet.filePath`. Persistence rejects artifacts over the 15 MiB BSON safety budget before writing them.
+
 - T10 reuses the input and provider contracts verified 2026-11-19: [faster-whisper word timestamps](https://github.com/SYSTRAN/faster-whisper), [PySceneDetect scene times](https://www.scenedetect.com/docs/latest/api.html) and [Ollama chat](https://docs.ollama.com/api/chat). Only frames supporting the selected event contribute vision intensity/confidence. All sampled frames count toward the fit denominator. A busy GPU lock skips reranking immediately.
 
 - 2026-11-20: T09.5 uses one Redis DB 0 hash with token-checked Lua transitions, Redis server time and the [server run ID](https://redis.io/docs/latest/commands/info/). A 60 s heartbeat deadline seals expired ownership for offline review. Ollama release requires a [completed chat response](https://docs.ollama.com/api/chat). Python pins [redis 8.1.0](https://pypi.org/project/redis/8.1.0/); Node reuses ioredis 6.0.0.

@@ -7,6 +7,7 @@ import { authRouter } from './modules/auth/auth.routes.js';
 import { videoRouter } from './modules/videos/videos.routes.js';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
+import { analysisRouter } from './modules/analysis/analysis.routes.js';
 import { getHealth } from './services/dependencies.js';
 
 export const app = express();
@@ -41,6 +42,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/videos', videoRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/events', eventsRouter);
+app.use('/api', analysisRouter);
 app.use((request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });

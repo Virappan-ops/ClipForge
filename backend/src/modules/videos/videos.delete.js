@@ -8,6 +8,7 @@ import { assertStoredPath, assertQuarantinePath, quarantinePath,
   quarantineRoot, removeQuarantinedFile } from './videos.storage.js';
 import { hasAnyVideoReference, hasOtherVideoReference } from './videos.references.js';
 import { claimVideoLease, heartbeatVideoLease, releaseVideoLease } from '../../jobs/videoLease.js';
+import { assertNoOutstandingAnalysis, cleanupVideoAnalysis } from '../analysis/analysis.cleanup.js';
 
 const maxFailures = 5;
 const leaseMs = 15000;
@@ -198,6 +199,8 @@ async function deleteWithOperationLease(userId, videoId, { moveFile, removeFile 
   let journal = await VideoDeletionJournal.findOne(key);
   let owner = localOwners.get(ownerKey);
   if (!journal) {
+    await operationHeartbeat.verify();
+    await assertNoOutstandingAnalysis(key);
     const video = await Video.findOne({ _id: videoId, userId });
     if (!video) throw missing();
     const permissions = await PermissionRecord.find(key).lean();
@@ -318,7 +321,9 @@ async function deleteWithOperationLease(userId, videoId, { moveFile, removeFile 
           if (error.code !== 'ENOENT') throw error;
         }
       }
+      await cleanupVideoAnalysis(key, verifyOwner);
       await stopHeartbeat();
+      await verifyOwner();
       const removed = await VideoDeletionJournal.deleteOne(leaseScope(journal, token));
       if (removed.deletedCount !== 1) throw busy();
       completed = true;

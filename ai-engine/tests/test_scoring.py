@@ -147,12 +147,32 @@ async def engine(monkeypatch, tmp_path, reply):
         yield api
 
 
-async def submit(api, p):
+async def submit(api, p, *, rerank=True):
     response = await api.post(
-        "/v1/jobs", json={"type": "score", "videoId": "synthetic", "params": p}
+        "/v1/jobs", json={"type": "score", "videoId": "synthetic",
+                          "params": p if rerank is None else {**p, "rerank": rerank}}
     )
     assert response.status_code == 202, response.text
     return "/v1/jobs/" + response.json()["jobId"]
+
+
+@pytest.mark.parametrize("rerank", [None, False])
+def test_baseline_never_dispatches_when_rerank_missing_or_disabled(monkeypatch, tmp_path, rerank):
+    async def deny(*args):
+        pytest.fail("Unexpected GPU claim")
+
+    monkeypatch.setattr(GpuLock, "command", deny)
+
+    async def check():
+        async with engine(monkeypatch, tmp_path, lambda _: pytest.fail("HTTP dispatch")) as api:
+            result = (await terminal(api, await submit(api, params(), rerank=rerank)))["result"]
+            assert result["rerankEnabled"] is False
+            (moment,) = result["moments"]
+            assert moment["rerankStatus"] == "unavailable"
+            assert "rerank" not in moment["components"]
+            assert moment["finalScore"] == pytest.approx(0.15 / 0.4)
+
+    asyncio.run(check())
 
 
 def test_local_top15_batch_ids_reasons_and_tier_c(monkeypatch, tmp_path, mock_gpu):

@@ -16,7 +16,7 @@ function owned(lease) {
 }
 
 export async function claimVideoLease(userId, videoId, kind, ownerId = `${process.pid}-${randomUUID()}`) {
-  if (!['ingest', 'delete'].includes(kind)) throw new Error('Invalid video lease kind');
+  if (!['ingest', 'delete', 'analyze'].includes(kind)) throw new Error('Invalid video lease kind');
   await VideoLease.collection.createIndex({ userId: 1, videoId: 1 }, { unique: true });
   const now = new Date();
   try {

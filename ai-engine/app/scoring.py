@@ -77,6 +77,7 @@ class Scene(StrictModel):
 
 class ScoreParams(StrictModel):
     analysis: Analysis
+    rerank: bool = Field(default=False, strict=True)
     labels: list[Sample] = Field(default_factory=list)
     words: list[Word] | None = None
     scenes: list[Scene] | None = None
@@ -264,7 +265,7 @@ async def score_job(router, job):
         return -moment["finalScore"], inputs[cid]["candidateStart"], cid
 
     moments.sort(key=order)
-    selected = moments[: CONFIG["rerank_limit"]]
+    selected = moments[: CONFIG["rerank_limit"]] if job.params.rerank else []
     if selected:
         batch = [inputs[m["candidateId"]] for m in selected]
         try:
@@ -296,13 +297,16 @@ async def score_job(router, job):
     if asyncio.current_task().cancelling():
         raise asyncio.CancelledError
     for moment in moments[len(selected) :]:
-        moment["reasons"].append(
-            "Outside the baseline top 15; rerank sub-scores unavailable."
-        )
+        if job.params.rerank:
+            moment["reasons"].append("Outside the baseline top 15; rerank sub-scores unavailable.")
+        else:
+            moment["rerankStatus"] = "unavailable"
+            moment["reasons"].append("Reranking disabled for this analysis.")
     return {
         "version": CONFIG["version"],
         "promptVersion": PROMPT["version"],
         "videoId": job.videoId,
+        "rerankEnabled": job.params.rerank,
         "moments": sorted(moments, key=order),
         "skipped": skipped,
     }

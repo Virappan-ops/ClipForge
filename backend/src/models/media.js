@@ -65,7 +65,7 @@ export const VideoDeletionJournal = mongoose.model('VideoDeletionJournal', video
 
 const videoLeaseSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
-  kind: { type: String, required: true, enum: ['ingest', 'delete'] },
+  kind: { type: String, required: true, enum: ['ingest', 'delete', 'analyze'] },
   token: { type: String, required: true },
   ownerId: { type: String, required: true },
   leaseUntil: { type: Date, required: true },
@@ -87,23 +87,35 @@ const transcriptSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
   language: String,
   model: String,
+  analysisRunId: Schema.Types.ObjectId,
+  chunkIndex: Number,
   words: [{ w: String, s: Number, e: Number, c: Number }],
 });
+transcriptSchema.index({ userId: 1, videoId: 1, analysisRunId: 1, chunkIndex: 1 },
+  { unique: true, partialFilterExpression: { chunkIndex: { $exists: true } } });
 export const Transcript = mongoose.model('Transcript', transcriptSchema);
 
 const signalSetSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
   filePath: String,
   version: Number,
+  analysisRunId: Schema.Types.ObjectId,
+  // T11a stores the JSON artifact in MongoDB so deletion needs no extra filesystem paths.
+  artifact: Schema.Types.Mixed,
 });
+signalSetSchema.index({ userId: 1, videoId: 1, analysisRunId: 1 },
+  { unique: true, partialFilterExpression: { analysisRunId: { $exists: true } } });
 export const SignalSet = mongoose.model('SignalSet', signalSetSchema);
 
 const sceneSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
+  analysisRunId: Schema.Types.ObjectId,
   index: Number,
   start: Number,
   end: Number,
 });
+sceneSchema.index({ userId: 1, videoId: 1, analysisRunId: 1, index: 1 },
+  { unique: true, partialFilterExpression: { analysisRunId: { $exists: true } } });
 export const Scene = mongoose.model('Scene', sceneSchema);
 
 const momentSchema = ownedSchema({
@@ -119,13 +131,26 @@ const momentSchema = ownedSchema({
   origin: { type: String, enum: ['ai', 'user'], default: 'ai' },
   state: { type: String, enum: ['suggested', 'confirmed', 'rejected'], default: 'suggested' },
   analysisRunId: Schema.Types.ObjectId,
+  candidateId: String,
+  rerankStatus: String,
+  confidenceLabel: String,
 });
+momentSchema.index({ userId: 1, videoId: 1, analysisRunId: 1, candidateId: 1 },
+  { unique: true, partialFilterExpression: { candidateId: { $exists: true } } });
 export const Moment = mongoose.model('Moment', momentSchema);
 
 const analysisRunSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
   params: Schema.Types.Mixed,
-  stages: [{ name: String, status: String, startedAt: Date, endedAt: Date, error: String }],
+  stages: [{ name: String, status: String, startedAt: Date, endedAt: Date, error: String, artifactJobId: String }],
   weightsProfile: String,
+  // The run is also the durable analysis outbox. A new delivery number arms a retry.
+  status: String,
+  delivery: Number,
+  engineJobId: String,
+  engineStage: String,
+  engineCompleted: Boolean,
+  submitting: Boolean,
 });
+analysisRunSchema.index({ userId: 1, videoId: 1, createdAt: -1 });
 export const AnalysisRun = mongoose.model('AnalysisRun', analysisRunSchema);
