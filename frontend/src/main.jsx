@@ -10,6 +10,7 @@ import './styles/tokens.css';
 const queryClient = new QueryClient();
 const AiStudioPage = lazy(() => import('./pages/ai-studio/Page.jsx'));
 const ShortsPage = lazy(() => import('./pages/shorts/Page.jsx'));
+const EditorPage = lazy(() => import('./pages/editor/Page.jsx'));
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -19,6 +20,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/" element={<HealthPage />} />
           <Route path="/health" element={<HealthPage />} />
           <Route path="/videos" element={<VideoLibraryPage />} />
+          <Route path="/editor" element={<Suspense fallback={<p>Loading editor…</p>}><EditorPage /></Suspense>} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/shorts" element={<Suspense fallback={<p>Loading Shorts…</p>}><ShortsPage /></Suspense>} />
           <Route path="/ai-studio/:videoId?" element={
