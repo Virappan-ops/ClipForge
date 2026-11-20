@@ -2,6 +2,8 @@ import { Edit, Short } from '../../models/shorts.js';
 import { availableVideo } from '../analysis/analysis.service.js';
 import { HttpError } from '../../utils/httpError.js';
 import layouts from './layouts.json' with { type: 'json' };
+import { shortEdl } from './edl.js';
+import { sourceDurationForEdit } from './shorts.media.js';
 
 export const maxAttempts = 3;
 export function publicShort(row) {
@@ -35,8 +37,8 @@ export async function createShort(userId, moment, layout) {
       sourceStart: start, sourceEnd: end, status: 'draft', delivery: 0, attempt: 0 });
   if (row.editId) return row;
   const edit = await insertOnce(Edit, { userId, shortId: row._id, version: 1 }, {
-    edl: { version: 1, videoId: String(row.videoId), momentId: String(row.momentId), start: row.sourceStart,
-      end: row.sourceEnd, layout: row.layout, regions: layouts[row.layout], canvas: [1080,1920], audio: 'loudnorm' },
+    edl: shortEdl({ videoId: row.videoId, momentId: row.momentId, start: row.sourceStart,
+      end: row.sourceEnd, layout: row.layout }, await sourceDurationForEdit(video, row.sourceEnd)),
   });
   return Short.findOneAndUpdate({ userId, _id: row._id }, { $set: { editId: edit._id } }, { returnDocument: 'after' });
 }

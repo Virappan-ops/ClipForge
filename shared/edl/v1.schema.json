@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClipForge edit decision list v1",
+  "type": "object",
+  "properties": {
+    "version": {"const": 1},
+    "id": {"$ref": "#/$defs/id"},
+    "fps": {"type": "number", "exclusiveMinimum": 0},
+    "resolution": {"$ref": "#/$defs/resolution"},
+    "duration": {"type": "number", "exclusiveMinimum": 0},
+    "assets": {"type": "array", "items": {"$ref": "#/$defs/asset"}},
+    "tracks": {"type": "array", "items": {"$ref": "#/$defs/track"}},
+    "captions": {"anyOf": [{"$ref": "#/$defs/captions"},{"type": "null"}]},
+    "layout": {"$ref": "#/$defs/layout"},
+    "export": {"$ref": "#/$defs/export"}
+  },
+  "required": [
+    "version",
+    "id",
+    "fps",
+    "resolution",
+    "duration",
+    "assets",
+    "tracks",
+    "captions",
+    "layout",
+    "export"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {"type": "string", "minLength": 1},
+    "resolution": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 2, "maxItems": 2},
+    "rect": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+    "asset": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["video", "audio", "image", "font", "sfx"]},
+        "path": {"type": "string", "minLength": 1},
+        "duration": {"type": "number", "minimum": 0}
+      },
+      "required": ["id", "kind", "path", "duration"],
+      "additionalProperties": false
+    },
+    "transform": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "scale": {"type": "number", "exclusiveMinimum": 0},
+        "rotation": {"type": "number"},
+        "opacity": {"type": "number", "minimum": 0, "maximum": 1},
+        "crop": {
+          "type": "array",
+          "items": {"type": "number", "minimum": 0, "maximum": 1},
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": ["x", "y", "scale", "rotation", "opacity", "crop"],
+      "additionalProperties": false
+    },
+    "keyframe": {
+      "type": "object",
+      "properties": {
+        "t": {"type": "number", "minimum": 0},
+        "v": {"type": "number"},
+        "ease": {"enum": ["linear", "easeIn", "easeOut", "easeInOut"]}
+      },
+      "required": ["t", "v"],
+      "additionalProperties": false
+    },
+    "keyframes": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}},
+        "y": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}},
+        "scale": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}},
+        "rotation": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}},
+        "opacity": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}},
+        "volume": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}}
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "transition": {
+      "type": "object",
+      "properties": {"type": {"type": "string", "minLength": 1}, "duration": {"type": "number", "minimum": 0}},
+      "required": ["type", "duration"],
+      "additionalProperties": false
+    },
+    "clip": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "assetId": {"$ref": "#/$defs/id"},
+        "start": {"type": "number", "minimum": 0},
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        "in": {"type": "number", "minimum": 0},
+        "out": {"type": "number", "exclusiveMinimum": 0},
+        "transform": {"$ref": "#/$defs/transform"},
+        "speed": {"type": "number", "exclusiveMinimum": 0},
+        "reverse": {"type": "boolean"},
+        "volume": {"type": "number", "minimum": 0},
+        "fadeIn": {"type": "number", "minimum": 0},
+        "fadeOut": {"type": "number", "minimum": 0},
+        "keyframes": {"$ref": "#/$defs/keyframes"},
+        "transition": {"$ref": "#/$defs/transition"}
+      },
+      "required": ["id", "assetId", "start", "duration", "in", "out"],
+      "additionalProperties": false
+    },
+    "text": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "start": {"type": "number", "minimum": 0},
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        "text": {"type": "string", "minLength": 1},
+        "style": {"type": "string", "minLength": 1}
+      },
+      "required": ["id", "start", "duration", "text", "style"],
+      "additionalProperties": false
+    },
+    "track": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {"$ref": "#/$defs/id"},
+            "type": {"enum": ["video", "audio"]},
+            "items": {"type": "array", "items": {"$ref": "#/$defs/clip"}}
+          },
+          "required": ["id", "type", "items"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {"$ref": "#/$defs/id"},
+            "type": {"const": "text"},
+            "items": {"type": "array", "items": {"$ref": "#/$defs/text"}}
+          },
+          "required": ["id", "type", "items"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "captions": {
+      "type": "object",
+      "properties": {
+        "source": {"type": "string", "minLength": 1},
+        "presetId": {"type": "string", "minLength": 1},
+        "offset": {"type": "number"}
+      },
+      "required": ["source", "presetId", "offset"],
+      "additionalProperties": false
+    },
+    "region": {
+      "type": "object",
+      "properties": {
+        "src": {"enum": ["game", "cam"]},
+        "srcRect": {"anyOf": [{"enum": ["centerCrop", "fit"]},{"$ref": "#/$defs/rect"}]},
+        "dstRect": {"$ref": "#/$defs/rect"},
+        "shape": {"enum": ["rect", "circle"]},
+        "border": {"type": "number", "minimum": 0},
+        "blur": {"type": "number", "minimum": 0}
+      },
+      "required": ["src", "srcRect", "dstRect", "shape", "border"],
+      "additionalProperties": false
+    },
+    "layout": {
+      "type": "object",
+      "properties": {
+        "preset": {"type": "string", "minLength": 1},
+        "regions": {"type": "array", "items": {"$ref": "#/$defs/region"}}
+      },
+      "required": ["preset", "regions"],
+      "additionalProperties": false
+    },
+    "export": {
+      "type": "object",
+      "properties": {
+        "format": {"type": "string", "minLength": 1},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "fps": {"type": "number", "exclusiveMinimum": 0},
+        "bitrate": {"anyOf": [{"type": "number", "exclusiveMinimum": 0},{"type": "null"}]}
+      },
+      "required": ["format", "width", "height", "fps", "bitrate"],
+      "additionalProperties": false
+    }
+  }
+}

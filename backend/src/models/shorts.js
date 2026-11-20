@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { ownedSchema, objectId } from './ownedSchema.js';
+import { validateEdl } from '../modules/shorts/edl.js';
 
 const { Schema } = mongoose;
 const shortSchema = ownedSchema({
@@ -33,7 +34,7 @@ export const Short = mongoose.model('Short', shortSchema);
 const editSchema = ownedSchema({
   shortId: { ...objectId, ref: 'Short' },
   version: { type: Number, required: true, default: 1 },
-  edl: Schema.Types.Mixed,
+  edl: { type: Schema.Types.Mixed, required: true, validate: value => Boolean(validateEdl(value)) },
   assets: [Schema.Types.Mixed],
 });
 editSchema.index({ userId: 1, shortId: 1, version: 1 }, { unique: true });

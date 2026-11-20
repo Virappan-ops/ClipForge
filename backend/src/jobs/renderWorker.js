@@ -4,6 +4,8 @@ import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { env } from '../config/env.js';
 import { Edit, Short } from '../models/shorts.js';
+import { Moment } from '../models/media.js';
+import { checkApprovedEdit } from '../modules/shorts/edl.js';
 import { User } from '../models/user.js';
 import { availableVideo } from '../modules/analysis/analysis.service.js';
 import { attemptPath, discardAttempt, renderMedia } from '../modules/shorts/shorts.media.js';
@@ -36,10 +38,8 @@ export async function processRender(job, { render = renderMedia, paths, signal }
     signal?.throwIfAborted();
     const video = await availableVideo({ userId, videoId: row.videoId });
     const edit = await Edit.findOne({ userId, _id: row.editId, shortId, version: 1 }).lean();
-    if (edit?.edl?.videoId !== String(video._id) || edit.edl.momentId !== String(row.momentId) ||
-        edit.edl.start !== row.sourceStart || edit.edl.end !== row.sourceEnd || edit.edl.layout !== row.layout) {
-      throw new Error('Render Edit does not match the approved Short');
-    }
+    const moment = await Moment.exists({ _id: row.momentId, userId, videoId: video._id });
+    checkApprovedEdit(edit, row, video, moment);
     const destination = await attemptPath(scope, token, { ...paths, create: true });
     await render(video, edit.edl, destination, signal);
     signal?.throwIfAborted();

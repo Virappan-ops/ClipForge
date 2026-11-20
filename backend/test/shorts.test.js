@@ -16,6 +16,7 @@ const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
 const { Video, Moment } = await import('../src/models/media.js');
 const { User } = await import('../src/models/user.js');
 const { Short, Edit } = await import('../src/models/shorts.js');
+const { shortEdl } = await import('../src/modules/shorts/edl.js');
 const { dispatchRenders, processRender } = await import('../src/jobs/renderWorker.js');
 const { originalPath, attemptPath, renderArguments, renderMedia, verifyOutput } = await import('../src/modules/shorts/shorts.media.js');
 
@@ -39,6 +40,8 @@ const metadata = { format: { duration: '5' }, streams: [
 const valid = { format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2' }, streams: [{ codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, duration: '1' },
   { codec_type: 'audio', codec_name: 'aac', duration: '1' }] };
 const edl = { layout: 'gameplay_full', start: 1, end: 2 };
+const commandEdl = (changes = {}) => shortEdl({ videoId: 'a'.repeat(24), momentId: 'b'.repeat(24),
+  ...edl, ...changes }, 200);
 async function fixture(state = 'confirmed') {
   const filePath = path.join(sourceRoot,randomUUID()+'.mp4');
   await writeFile(filePath,'synthetic placeholder');
@@ -71,7 +74,8 @@ test('only owned confirmed Moments produce a single resumable Short and versione
   const id = a.body.short.id;
   const edits = await Edit.find({ userId: owner._id, shortId: id }).lean();
   assert.equal(edits.length,1);
-  assert.deepEqual([edits[0].edl.start, edits[0].edl.end, edits[0].edl.layout],[1,2,'blur_fill']);
+  const saved = edits[0].edl;
+  assert.deepEqual([saved.tracks[0].items[0].in, saved.tracks[0].items[0].out, saved.layout.preset],[1,2,'blur_fill']);
   assert.deepEqual((await request(app).get('/api/shorts').set(foreign).expect(200)).body.shorts,[]);
   for (const action of ['approve','retry','reject']) {
     await request(app).post('/api/shorts/'+id+'/'+action).set(foreign).send({ delivery: 0 }).expect(404);
@@ -84,7 +88,7 @@ test('only owned confirmed Moments produce a single resumable Short and versione
 test('FFmpeg uses bounded original inputs, CPU layouts and normalized trimmed audio or silent AAC', () => {
   for (const layout of ['gameplay_full','blur_fill']) {
     for (const streams of [metadata.streams,metadata.streams.slice(0,1)]) {
-      const args = renderArguments('original.mp4',{ ...edl, layout },{ ...metadata, streams },'attempt.mp4');
+      const args = renderArguments('original.mp4',commandEdl({ layout }),{ ...metadata, streams },'attempt.mp4');
       assert.equal(args[args.indexOf('-i')+1],'original.mp4');
       assert.equal(args[args.indexOf('-ss')+1],'1');
       assert.equal(args[args.indexOf('-c:v')+1],'libx264');
@@ -96,7 +100,7 @@ test('FFmpeg uses bounded original inputs, CPU layouts and normalized trimmed au
       assert.equal(args[args.indexOf('-filter_complex')+1].includes('gblur'),layout === 'blur_fill');
     }
   }
-  assert.throws(() => renderArguments('s',{ ...edl,end: 6 },metadata,'o'),/timeline/);
+  assert.throws(() => renderArguments('s',commandEdl({ end: 6 }),metadata,'o'),/timeline/);
 });
 
 test('source and destination validation reject traversal, derived files and escaping directories', async () => {
@@ -190,5 +194,33 @@ test('successful mocked rendering probes the original then the actual output bef
   const row = await Short.findOne({ _id:id,userId:owner._id });
   assert.equal(row.status,'ready');
   assert.deepEqual(calls,[['ffprobe',video.filePath],['ffmpeg',row.renderPath],['ffprobe',row.renderPath]]);
+});
+
+test('render worker rejects a foreign-owned Moment before rendering canonical and legacy Edits', async t => {
+  for (const format of ['canonical', 'legacy']) {
+    const { id, job, video } = await approved();
+    const short = await Short.findOne({ _id: id, userId: owner._id, status: 'approved' }).orFail();
+    const editKey = { _id: short.editId, shortId: short._id, userId: owner._id, version: 1 };
+    const edit = await Edit.findOne(editKey).lean().orFail();
+    assert.equal(edit.edl.id, String(short.momentId));
+    if (format === 'legacy') {
+      // Seed the persisted T12 shape directly, as it predates canonical validation.
+      const legacy = { version: 1, videoId: video.id, momentId: String(short.momentId),
+        start: short.sourceStart, end: short.sourceEnd, layout: short.layout,
+        regions: edit.edl.layout.regions, canvas: [1080, 1920], audio: 'loudnorm' };
+      assert.equal((await Edit.collection.updateOne(editKey, { $set: { edl: legacy } })).modifiedCount, 1);
+    }
+
+    const identity = { _id: short.momentId, videoId: video._id };
+    const moved = await Moment.updateOne({ ...identity, userId: owner._id },
+      { $set: { userId: outsider._id } }, { timestamps: false });
+    assert.equal(moved.modifiedCount, 1);
+    assert.ok(await Moment.exists({ ...identity, userId: outsider._id }));
+
+    const render = t.mock.fn();
+    await assert.rejects(processRender(job, { paths, render }),
+      { message: 'EDL ownership: missing owned Edit or Moment' }, format);
+    assert.equal(render.mock.callCount(), 0, format);
+  }
 });
 

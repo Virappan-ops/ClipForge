@@ -1,0 +1,10 @@
+[
+  "-nostdin", "-v", "error", "-n", "-ss", "2", "-t", "16",
+  "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm", "-i", "original.mp4",
+  "-filter_complex", "[0:0]trim=duration=16,setpts=PTS-STARTPTS,split[back][front];[back]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,gblur=sigma=24[bg];[front]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v]",
+  "-map", "[v]", "-map", "0:1",
+  "-af", "aresample=async=1:first_pts=0,atrim=duration=16,loudnorm,aresample=48000,apad,atrim=duration=16",
+  "-t", "16", "-sn", "-dn", "-map_metadata", "-1", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+  "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+  "-movflags", "+faststart", "-progress", "pipe:1", "attempt.mp4"
+]
