@@ -1,10 +1,12 @@
 """FastAPI application entry point."""
 
 from contextlib import asynccontextmanager
+from typing import Annotated
 from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
+from pydantic import Field
 from redis.asyncio import Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
@@ -16,6 +18,7 @@ from .jobs import Jobs
 from .processing import execute_job
 from .providers.router import Router
 from .schemas import Accepted, Health, JobRequest, Status
+from .scoring import ScoreJob, score_job
 
 
 def create_app(transport=None):
@@ -29,7 +32,8 @@ def create_app(transport=None):
                 raise ValueError("GPU coordination requires Redis DB 0")
             router = Router(client, GpuLock(redis))
             api.state.router = router
-            api.state.jobs = Jobs(lambda request: execute_job(router, request))
+            api.state.jobs = Jobs(lambda request: score_job(router, request) if isinstance(request, ScoreJob)
+                                  else execute_job(router, request))
             try:
                 yield
             finally:
@@ -43,7 +47,7 @@ def create_app(transport=None):
         return await provider_health(api.state.router)
 
     @api.post("/v1/jobs", response_model=Accepted, status_code=202)
-    async def submit(request: JobRequest):
+    async def submit(request: Annotated[JobRequest | ScoreJob, Field(discriminator="type")]):
         return api.state.jobs.submit(request)
 
     @api.get("/v1/jobs/{job_id}", response_model=Status, response_model_exclude_none=True)

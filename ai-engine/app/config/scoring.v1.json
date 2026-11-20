@@ -1,0 +1,9 @@
+{
+  "version": "scoring.v1",
+  "profile": "edited_youtube",
+  "rerank_limit": 15,
+  "min_clip_seconds": 15,
+  "max_clip_seconds": 59,
+  "dead_air_gap_seconds": 1.0,
+  "hook_seconds": 3
+}

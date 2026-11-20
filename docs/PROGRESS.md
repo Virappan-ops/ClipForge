@@ -2,6 +2,8 @@
 
 ## Decisions (record URL + date for every external fact)
 
+- T10 reuses the input and provider contracts verified 2026-11-19: [faster-whisper word timestamps](https://github.com/SYSTRAN/faster-whisper), [PySceneDetect scene times](https://www.scenedetect.com/docs/latest/api.html) and [Ollama chat](https://docs.ollama.com/api/chat). Only frames supporting the selected event contribute vision intensity/confidence. All sampled frames count toward the fit denominator. A busy GPU lock skips reranking immediately.
+
 - 2026-11-20: T09.5 uses one Redis DB 0 hash with token-checked Lua transitions, Redis server time and the [server run ID](https://redis.io/docs/latest/commands/info/). A 60 s heartbeat deadline seals expired ownership for offline review. Ollama release requires a [completed chat response](https://docs.ollama.com/api/chat). Python pins [redis 8.1.0](https://pypi.org/project/redis/8.1.0/); Node reuses ioredis 6.0.0.
 - T11 planning must include Node-owned MongoDB persistence of suggested Moments returned by the AI engine.
 
@@ -45,3 +47,4 @@
 | T08 | 2026-11-19 | IN REVIEW | Ruff, pip check and offline pytest (16/16) passed. One signals job on the retained 9 s proxy and 6.328 s WAV with synthetic timed words returned nine bins and one 0–8 s candidate (0.795992). | Full T07 transcript unavailable. Candidate quality on owner footage is untested. |
 | T09 | 2026-11-20 | IN REVIEW | Versioned GTA prompt and 14-event taxonomy, candidate-window sampling, validated per-frame labels and bounded cache. Offline pytest 29/29, Ruff and pip check passed, including mocked vision-provider checks and the 160/161 unique-frame boundary. | No live inference. GTA label quality on owner footage is untested. |
 | T09.5 | 2026-11-20 | IN REVIEW | Offline pytest 36/36, backend tests 60/60, Ruff, ESLint, pip check and isolated Redis two-client contract passed. Direct and fallback local Ollama inference require shared ownership. | Production lock uninitialized by this task. Manual recovery only. No running Node wrapper callers. CUDA remains blocked; live GPU checks NOT RUN. |
+| T10 | 2026-11-20 | IN REVIEW | Suggested Moments, observed-weight scoring, top-15 text rerank and word-safe clip boundaries. Ruff, offline pytest (48/48), pip check and the isolated Redis contract passed. | Live inference NOT RUN. Rerank quality and GTA label quality are untested. T08 smoke used synthetic timed words because the complete T07 transcript was unavailable. |
