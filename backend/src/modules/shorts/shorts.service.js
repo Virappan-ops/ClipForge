@@ -8,7 +8,7 @@ import { sourceDurationForEdit } from './shorts.media.js';
 export const maxAttempts = 3;
 export function publicShort(row) {
   const { _id, title, duration, layout, momentId, status, delivery, attempt, renderError } = row;
-  return { id: _id, title, duration, layout, momentId, status, delivery, attempt, renderError,
+  return { id: _id, editId: row.editId, title, duration, layout, momentId, status, delivery, attempt, renderError,
     canRetry: status === 'approved' && attempt > maxAttempts };
 }
 
@@ -36,15 +36,18 @@ export async function createShort(userId, moment, layout) {
     { userId, momentId: moment._id, videoId, title: video.title, layout, duration: end - start,
       sourceStart: start, sourceEnd: end, status: 'draft', delivery: 0, attempt: 0 });
   if (row.editId) return row;
-  const edit = await insertOnce(Edit, { userId, shortId: row._id, version: 1 }, {
+  const edit = await insertOnce(Edit, { userId, shortId: row._id }, {
+    version: 1,
     edl: shortEdl({ videoId: row.videoId, momentId: row.momentId, start: row.sourceStart,
       end: row.sourceEnd, layout: row.layout }, await sourceDurationForEdit(video, row.sourceEnd)),
   });
-  return Short.findOneAndUpdate({ userId, _id: row._id }, { $set: { editId: edit._id } }, { returnDocument: 'after' });
+  const linked = await Short.findOneAndUpdate({ userId, _id: row._id, editId: null },
+    { $set: { editId: edit._id } }, { returnDocument: 'after' });
+  return linked ?? Short.findOne({ userId, _id: row._id });
 }
 
 export async function transition(userId, id, action, delivery) {
-  const scope = { userId, _id: id, editId: { $type: 'objectId' }, delivery };
+  const scope = { userId, _id: id, editId: { $type: 'objectId' }, delivery, editSave: { $exists: false } };
   let filter, update;
   if (action === 'reject') {
     filter = { ...scope, status: { $in: ['draft','approved'] } };
@@ -55,6 +58,9 @@ export async function transition(userId, id, action, delivery) {
     update = { $set: { status: 'approved', attempt: 1 }, $inc: { delivery: 1 }, $unset: { renderError: 1 } };
   }
   const row = await Short.findOneAndUpdate(filter, update, { returnDocument: 'after' });
+  if (!row && await Short.exists({ userId, _id: id, editSave: { $exists: true } })) {
+    throw new HttpError(409, 'EDIT_SAVE_PENDING', 'A draft save is pending. Open the timeline editor to finish it, then retry.');
+  }
   if (!row) throw new HttpError(409, 'STATE_CHANGED', 'Short changed. Refresh its status.');
   return row;
 }

@@ -60,6 +60,52 @@ async function approved() {
   return { auth, video, id: short.id, job: { data: { shortId: short.id, userId: owner.id, attempt: 1, delivery: 1 } } };
 }
 
+test('draft Edit API checks owner, linked assets and revision, and serializes concurrent PUTs', async () => {
+  const { auth, foreign, url } = await fixture();
+  const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);
+  const endpoint = '/api/edits/' + short.editId;
+  const initial = await request(app).get(endpoint).set(auth).expect(200);
+  assert.equal(initial.headers.etag, '"1"');
+  const { edl } = initial.body;
+  const put = (headers, data) => request(app).put(endpoint).set(headers).set('If-Match', '"1"').send({ edl: data });
+  await request(app).get(endpoint).set(foreign).expect(404);
+  await put(foreign, edl).expect(404);
+  await put(auth, { ...edl, duration: -1 }).expect(400);
+  await put(auth, { ...edl, assets: [{ ...edl.assets[0], path: 'file:///private' }] }).expect(400);
+  const results = await Promise.all([put(auth, edl), put(auth, edl)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200,409]);
+  const saved = await request(app).get(endpoint).set(auth).expect(200);
+  assert.equal(saved.body.version, 2);
+  assert.equal(saved.body.edl.version, 1);
+});
+
+test('interrupted save blocks approval/rejection and recovers before or after the Edit CAS', async () => {
+  for (const alreadyWritten of [false, true]) {
+    const { auth, url } = await fixture();
+    const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);
+    const scope = { userId: owner.id, _id: short.editId, shortId: short.id };
+    const { edl } = await Edit.findOne(scope).lean();
+    const intent = { token: randomUUID(), version: 1, edl };
+    await Short.updateOne({ userId: owner.id, _id: short.id }, { editSave: intent });
+    if (alreadyWritten) await Edit.updateOne(scope, { version: 2, lastSaveToken: intent.token });
+    for (const action of ['approve','reject']) {
+      await request(app).post('/api/shorts/'+short.id+'/'+action).set(auth).send({ delivery: 0 }).expect(409);
+    }
+    const endpoint = '/api/edits/' + short.editId;
+    for (let i = 0; i < 2; i++) assert.equal((await request(app).get(endpoint).set(auth).expect(200)).body.version, 2);
+    await request(app).post('/api/shorts/'+short.id+'/approve').set(auth).send({ delivery: 0 }).expect(200);
+    await request(app).put(endpoint).set(auth).set('If-Match', '"2"').send({ edl }).expect(409);
+    let calls = 0;
+    await processRender({ data: { shortId: short.id, userId: owner.id, attempt: 1, delivery: 1 } },
+      { paths, render: async () => {
+        calls++;
+        const locked = await request(app).put(endpoint).set(auth).set('If-Match', '"2"').send({ edl }).expect(409);
+        assert.equal(locked.body.error.code, 'EDIT_LOCKED');
+      } });
+    assert.equal(calls, 1);
+  }
+});
+
 test('only owned confirmed Moments produce a single resumable Short and versioned Edit', async () => {
   const { auth, foreign, url, moment } = await fixture('suggested');
   await request(app).post(url).set(foreign).send({}).expect(404);

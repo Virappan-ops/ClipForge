@@ -37,7 +37,7 @@ export async function processRender(job, { render = renderMedia, paths, signal }
   try {
     signal?.throwIfAborted();
     const video = await availableVideo({ userId, videoId: row.videoId });
-    const edit = await Edit.findOne({ userId, _id: row.editId, shortId, version: 1 }).lean();
+    const edit = await Edit.findOne({ userId, _id: row.editId, shortId }).lean();
     const moment = await Moment.exists({ _id: row.momentId, userId, videoId: video._id });
     checkApprovedEdit(edit, row, video, moment);
     const destination = await attemptPath(scope, token, { ...paths, create: true });

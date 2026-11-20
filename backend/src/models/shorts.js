@@ -7,6 +7,7 @@ const shortSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
   momentId: { type: Schema.Types.ObjectId, ref: 'Moment' },
   editId: { type: Schema.Types.ObjectId, ref: 'Edit' },
+  editSave: Schema.Types.Mixed,
   title: String,
   description: String,
   hashtags: [String],
@@ -34,6 +35,7 @@ export const Short = mongoose.model('Short', shortSchema);
 const editSchema = ownedSchema({
   shortId: { ...objectId, ref: 'Short' },
   version: { type: Number, required: true, default: 1 },
+  lastSaveToken: String,
   edl: { type: Schema.Types.Mixed, required: true, validate: value => Boolean(validateEdl(value)) },
   assets: [Schema.Types.Mixed],
 });

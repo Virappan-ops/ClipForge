@@ -9,6 +9,7 @@ import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
 import { analysisRouter } from './modules/analysis/analysis.routes.js';
 import { shortsRouter } from './modules/shorts/shorts.routes.js';
+import { editsRouter } from './modules/edits/edits.routes.js';
 import { getHealth } from './services/dependencies.js';
 
 export const app = express();
@@ -22,8 +23,9 @@ app.use((request, response, next) => {
   if (origin) {
     response.set('Access-Control-Allow-Origin', origin);
     response.set('Access-Control-Allow-Credentials', 'true');
-    response.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    response.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    response.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    response.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, If-Match');
+    response.set('Access-Control-Expose-Headers', 'ETag');
   }
   response.vary('Origin');
   if (request.method === 'OPTIONS') {
@@ -45,6 +47,7 @@ app.use('/api/dashboard', dashboardRouter);
 app.use('/api/events', eventsRouter);
 app.use('/api', analysisRouter);
 app.use('/api', shortsRouter);
+app.use('/api/edits', editsRouter);
 app.use((request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });

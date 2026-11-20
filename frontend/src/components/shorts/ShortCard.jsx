@@ -1,8 +1,10 @@
 import { shortActions } from '../../services/shorts.js';
+import { Link } from 'react-router-dom';
 
 export default function ShortCard({ short, busy, change, selected, select, file }) {
   return <article className="rounded border p-4">
     <h2 className="font-semibold">{short.title}</h2>
+    {short.editId && <Link to={'/editor/' + short.editId}>Open timeline editor</Link>}
     <p>{short.duration.toFixed(2)} s · {short.layout} · {short.status}</p>
     {short.renderError && <p role="status">{short.renderError}</p>}
     <div className="flex gap-3">{shortActions(short).map(action =>
