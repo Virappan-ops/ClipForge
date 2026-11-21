@@ -7,6 +7,8 @@ const brandKitSchema = ownedSchema({
   colors: [String],
   fonts: [String],
   logoPath: String,
+  hasLogo: { type: Boolean, default: false },
+  logoPng: { type: Buffer, select: false },
   watermark: { pos: String, opacity: Number, scale: Number },
   introPath: String,
   outroPath: String,

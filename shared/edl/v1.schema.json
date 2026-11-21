@@ -12,6 +12,7 @@
     "tracks": {"type": "array", "items": {"$ref": "#/$defs/track"}},
     "captions": {"anyOf": [{"$ref": "#/$defs/captions"},{"type": "null"}]},
     "layout": {"$ref": "#/$defs/layout"},
+    "watermarkKitId": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
     "export": {"$ref": "#/$defs/export"}
   },
   "required": [

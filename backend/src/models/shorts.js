@@ -11,6 +11,8 @@ const shortSchema = ownedSchema({
   editRevision: Number,
   exportStartToken: String,
   renderRevision: Number,
+  renderWatermark: { type: new Schema({ kitId: Schema.Types.ObjectId, png: Buffer,
+    pos: String, opacity: Number, scale: Number }, { _id: false }), select: false },
   renderPercent: Number,
   title: String,
   description: String,

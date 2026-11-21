@@ -19,9 +19,9 @@ export async function login(email, password) {
   });
 }
 
-export function listVideos(token, filters) {
+export function listVideos(token, filters, signal) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
-  return api(`/api/videos?${query}`, token);
+  return api(`/api/videos?${query}`, token, { signal });
 }
 
 export function uploadVideo(token, fields, file) {

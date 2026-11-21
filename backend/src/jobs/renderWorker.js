@@ -39,7 +39,8 @@ export async function processRender(job, { render = renderMedia, paths, signal }
   const scope = { _id: shortId, userId, delivery, attempt };
   const token = randomUUID();
   const row = await Short.findOneAndUpdate({ ...scope, status: 'approved' },
-    { $set: { status: 'rendering', attemptToken: token, renderPercent: 0 } }, { returnDocument: 'after' });
+    { $set: { status: 'rendering', attemptToken: token, renderPercent: 0 } }, { returnDocument: 'after' })
+    .select('+renderWatermark');
   if (!row) return;
   try {
     signal?.throwIfAborted();
@@ -56,7 +57,7 @@ export async function processRender(job, { render = renderMedia, paths, signal }
       void recordRenderProgress(scope, token, percent).catch(error => console.error('Render progress:', error.message));
     };
     const captionWords = captionsEnabled(edit.edl) ? await verifyEditCaptions(userId, row.videoId, edit.edl) : undefined;
-    await render(video, edit.edl, destination, signal, { onProgress, captionWords });
+    await render(video, edit.edl, destination, signal, { onProgress, captionWords, watermark: row.renderWatermark });
     signal?.throwIfAborted();
     // The attempt-specific file becomes visible only through this conditional write.
     const result = await Short.updateOne({ ...scope, status: 'rendering', attemptToken: token },

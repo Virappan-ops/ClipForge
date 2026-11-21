@@ -1,10 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useBrandKits } from '../../hooks/useBrandStudio.js';
 import { useEditorExport } from '../../hooks/useEditorExport.js';
 import { needsRenderWarning } from './timeline.js';
 import { exportableRevision, exportSettings } from '../../services/edits.js';
 
 export default function ExportDialog({ id, token, store, ui, caption }) {
   const dialog = useRef(null);
+  const [open,setOpen] = useState(false);
+  const {kits,error:kitError} = useBrandKits(token,open);
   const { row, busy, error, act } = useEditorExport(store, id, token);
   useEffect(() => {
     const element = dialog.current;
@@ -18,8 +21,12 @@ export default function ExportDialog({ id, token, store, ui, caption }) {
     ui.change(exportSettings(edl,size,ratio,fps));
   }
   const draft = ui.shortStatus === 'draft';
-  return <><button onClick={() => dialog.current.showModal()}>Export MP4</button>
-    <dialog aria-label="Export MP4" ref={dialog} onCancel={event => { if (busy) event.preventDefault(); }}
+  function setWatermark(id) {
+    const { watermarkKitId: previous, ...input } = edl;
+    if (id !== (previous ?? '')) ui.change(id ? {...input,watermarkKitId:id} : input);
+  }
+  return <><button onClick={() => { setOpen(true); dialog.current.showModal(); }}>Export MP4</button>
+    <dialog aria-label="Export MP4" ref={dialog} onClose={() => setOpen(false)} onCancel={event => { if (busy) event.preventDefault(); }}
       onKeyDown={event => event.stopPropagation()}>
       <h2>Export MP4</h2>
       <fieldset disabled={!draft || busy}>
@@ -33,7 +40,13 @@ export default function ExportDialog({ id, token, store, ui, caption }) {
           onChange={event => edl.captions
             ? ui.change({ ...edl, captions: { ...edl.captions, enabled: event.target.checked } })
             : caption.selectTranscript()} />Burn captions</label>
-        <label><input type="checkbox" disabled />Watermark (T16)</label>
+        <label>Watermark <select value={edl.watermarkKitId ?? ''} onChange={event => setWatermark(event.target.value)}>
+          <option value="">Off</option>
+          {edl.watermarkKitId && !kits.some(kit => kit.id === edl.watermarkKitId && kit.hasLogo) &&
+            <option value={edl.watermarkKitId}>Saved kit unavailable</option>}
+          {kits.filter(kit => kit.hasLogo).map(kit => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
+        </select></label>
+        {kitError && <p role="alert">{kitError}</p>}
       </fieldset>
       {draft && ui.editRevision == null && <p>Save this older draft once to enable export. <button
         disabled={ui.dirty || ui.saveStatus !== 'idle'} onClick={() => store.setState({dirty:true})}>Save draft</button></p>}

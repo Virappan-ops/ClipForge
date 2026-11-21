@@ -5,6 +5,7 @@ import { HttpError } from '../../utils/httpError.js';
 import { legacyEdit, shortEdl, validateEdl } from '../shorts/edl.js';
 import { sourceDurationForEdit } from '../shorts/shorts.media.js';
 import { captionTranscript, verifyEditCaptions } from './editCaptions.js';
+import { watermarkSnapshot } from '../brand/brand.service.js';
 
 const missing = () => new HttpError(404, 'NOT_FOUND', 'Edit unavailable');
 const changed = () => new HttpError(409, 'REVISION_CHANGED', 'Review the current server revision');
@@ -80,6 +81,7 @@ export async function saveOwnedEdit(userId, id, version, input) {
     if (!short) throw missing();
     await verifyEditCaptions(userId, short.videoId, edl);
   }
+  if (edl.watermarkKitId) await watermarkSnapshot(userId,edl.watermarkKitId);
   const token = randomUUID();
   const short = await Short.findOneAndUpdate({ userId, _id: current.shortId, editId: id, status: 'draft',
     editSave: { $exists: false }, exportStartToken: { $exists: false } },

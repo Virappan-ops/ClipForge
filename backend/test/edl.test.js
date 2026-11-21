@@ -176,6 +176,25 @@ test('a valid full-span single clip must round to at least one output frame befo
   assert.doesNotThrow(build);
 });
 
+test('watermark input preserves silent audio mapping and composes before ASS for each layout', () => {
+  const kitId = 'e'.repeat(24);
+  const snapshot = { kitId,pos:'bottom-left',opacity:.45,scale:.2 };
+  const silent = {...meta,streams:meta.streams.filter(stream => stream.codec_type !== 'audio')};
+  for (const d of [make(),montage('blur_fill')]) {
+    const hasGaps = d.tracks[0].items.length > 1;
+    d.watermarkKitId = kitId;
+    d.captions = {source:'transcript',presetId:'classic-v1',offset:0};
+    const args = renderArguments('original.mp4',d,silent,'output.mp4',true,snapshot);
+    const graph = args[args.indexOf('-filter_complex')+1];
+    assert.match(graph,/scale=(144|216):\1:force_original_aspect_ratio=decrease/);
+    assert.match(graph,/colorchannelmixer=aa=0\.45\[brand\];\[v\]\[brand\]overlay=x=(25|38):y=H-h-\1/);
+    assert.ok(graph.indexOf('[watermarked]ass=') > graph.indexOf('overlay='));
+    assert.deepEqual(args.flatMap((arg,i) => arg==='-map' ? [args[i+1]] : []),
+      ['[captioned]',hasGaps ? '[a]' : '1:a:0']);
+    assert.throws(() => renderArguments('original.mp4',d,silent,'output.mp4',true,{...snapshot,opacity:2}),/snapshot/);
+  }
+});
+
 test('timeline bounds, split continuity, probe ranges and command budgets', () => {
   const args = d => renderArguments('original.mp4',d,meta,'out.mp4');
   const split = make();

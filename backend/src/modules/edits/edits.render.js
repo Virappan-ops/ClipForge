@@ -4,6 +4,7 @@ import { Moment } from '../../models/media.js';
 import { HttpError } from '../../utils/httpError.js';
 import { checkApprovedEdit } from '../shorts/edl.js';
 import { maxAttempts } from '../shorts/shorts.service.js';
+import { watermarkSnapshot } from '../brand/brand.service.js';
 
 function status(row) {
   return { shortId: row._id, editId: row.editId, renderRevision: row.renderRevision ?? null,
@@ -51,9 +52,19 @@ export async function startExport(userId, editId, revision) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(422, 'UNSUPPORTED_EDL', error.message);
   }
+  let renderWatermark;
+  if (edit.edl.watermarkKitId) {
+    try { renderWatermark = await watermarkSnapshot(userId,edit.edl.watermarkKitId); }
+    catch (error) {
+      if (error instanceof HttpError) await Short.updateOne(held, { $unset: { exportStartToken: 1 } });
+      throw error;
+    }
+  }
   const accepted = await Short.findOneAndUpdate(held, {
-    $set: { renderRevision: revision, renderPercent: 0, status: 'approved', attempt: 1 },
-    $inc: { delivery: 1 }, $unset: { exportStartToken: 1, renderError: 1 },
+    $set: { renderRevision: revision, renderPercent: 0, status: 'approved', attempt: 1,
+      ...(renderWatermark && { renderWatermark }) },
+    $inc: { delivery: 1 }, $unset: { exportStartToken: 1, renderError: 1,
+      ...(!renderWatermark && { renderWatermark: 1 }) },
   }, { returnDocument: 'after' }).lean();
   return accepted ? status(accepted) : acceptedOrConflict(await owned(userId, editId), revision);
 }

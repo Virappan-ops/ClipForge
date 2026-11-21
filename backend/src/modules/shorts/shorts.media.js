@@ -7,6 +7,7 @@ import layouts from './layouts.json' with { type: 'json' };
 import { legacyEdit, renderTimeline, shortEdl, validateEdl } from './edl.js';
 import { captionCues, captionsEnabled } from '../../../../shared/edl/captions.mjs';
 import { captionFilter, makeAss, windowsFonts } from './ass.js';
+import { validWatermark } from '../brand/brand.service.js';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const renderRoot = path.resolve(mediaRoot, '..', 'renders');
@@ -50,9 +51,11 @@ export async function checkOutput(file) {
 async function discardCaptions(directory) {
   try {
     await canonical(directory);
-    await unlink(path.join(directory, 'captions.ass')).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
+    for (const file of ['captions.ass','watermark.png']) {
+      await unlink(path.join(directory,file)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+    }
     await rmdir(directory);
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
@@ -160,9 +163,12 @@ function timelineInputs(source, edl, clips, video, audio) {
   return [...args,'-filter_complex',graph.join(';'),'-map','[v]','-map','[a]'];
 }
 
-export function renderArguments(source, inputEdl, metadata, destination, burnCaptions = false) {
+export function renderArguments(source, inputEdl, metadata, destination, burnCaptions = false, watermark) {
   const edl = validateEdl(inputEdl);
-  const { clips } = renderTimeline(edl, { allowCaptions: burnCaptions });
+  const { clips } = renderTimeline(edl, { allowCaptions: burnCaptions, allowWatermark: Boolean(watermark) });
+  if (watermark && (!validWatermark(watermark) || String(watermark.kitId) !== edl.watermarkKitId)) {
+    throw new Error('Invalid accepted watermark snapshot');
+  }
   const video = metadata.streams?.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
   const timeline = Number(metadata.format?.duration);
   const videoDuration = Number(video?.duration);
@@ -188,8 +194,23 @@ export function renderArguments(source, inputEdl, metadata, destination, burnCap
     '-filter_complex',layoutGraph(input, edl, '[v]'),'-map','[v]','-map',audio ? '0:' + audio.index : '1:a:0',
     '-af','aresample=async=1:first_pts=0,atrim=duration=' + duration +
       ',loudnorm,aresample=48000,apad,atrim=duration=' + duration] : timelineInputs(source, edl, clips, video, audio);
+  let output = '[v]';
+  if (watermark) {
+    const graph = inputs.indexOf('-filter_complex');
+    const index = inputs.slice(0,graph).filter(arg => arg === '-i').length;
+    const { pos,opacity,scale } = watermark;
+    const edge = Math.max(1,Math.round(Math.min(...edl.resolution)*scale));
+    const margin = Math.round(Math.min(...edl.resolution)*.035);
+    const x = pos.endsWith('left') ? margin : 'W-w-'+margin;
+    const y = pos.startsWith('top') ? margin : 'H-h-'+margin;
+    inputs[graph+1] += ';['+index+':v]scale='+edge+':'+edge+
+      ':force_original_aspect_ratio=decrease,setsar=1,format=rgba,colorchannelmixer=aa='+opacity+'[brand];'+
+      output+'[brand]overlay=x='+x+':y='+y+':eof_action=repeat:format=auto[watermarked]';
+    inputs.splice(graph,0,'-protocol_whitelist','file','-f','png_pipe','-i','watermark.png');
+    output = inputs[inputs.indexOf('-map')+1] = '[watermarked]';
+  }
   if (burnCaptions) {
-    inputs[inputs.indexOf('-filter_complex')+1] += ';[v]'+captionFilter+'[captioned]';
+    inputs[inputs.indexOf('-filter_complex')+1] += ';'+output+captionFilter+'[captioned]';
     inputs[inputs.indexOf('-map')+1] = '[captioned]';
   }
   const args = ['-nostdin','-v','error','-n',...inputs,
@@ -212,13 +233,13 @@ export function verifyOutput(data, duration, [width,height] = [1080,1920], fps =
 }
 
 export async function renderMedia(video, input, destination, signal, {
-  execute = run, sourceRoot = mediaRoot, onProgress, captionWords,
+  execute = run, sourceRoot = mediaRoot, onProgress, captionWords, watermark,
 } = {}) {
   const old = legacyEdit(input);
   let edl = old ? null : validateEdl(input);
   const burn = !old && captionsEnabled(edl);
   const assetPath = old ? 'video:'+old.videoId :
-    renderTimeline(edl, { allowCaptions: burn && Boolean(captionWords?.length) }).asset.path;
+    renderTimeline(edl, { allowCaptions: burn && Boolean(captionWords?.length), allowWatermark: Boolean(watermark) }).asset.path;
   if (assetPath !== 'video:'+video._id) throw new Error('EDL asset path must reference the owned original video');
   const token = path.basename(destination, '.mp4');
   const shortId = path.basename(path.dirname(destination));
@@ -232,7 +253,10 @@ export async function renderMedia(video, input, destination, signal, {
   const source = await originalPath(video, sourceRoot);
   const metadata = await probe(source, signal, execute);
   if (old) edl = shortEdl(old, Number(metadata.format?.duration));
-  const args = renderArguments(source, edl, metadata, destination, burn);
+  if (watermark && (!Buffer.isBuffer(watermark.png) || !watermark.png.length || watermark.png.length > 512*1024)) {
+    throw new Error('Accepted watermark PNG is unavailable');
+  }
+  const args = renderArguments(source, edl, metadata, destination, burn, watermark);
   if (burn) {
     try {
       const arial = path.join(windowsFonts, 'arial.ttf');
@@ -241,15 +265,20 @@ export async function renderMedia(video, input, destination, signal, {
     } catch {
       throw new Error('Caption rendering requires installed Arial in C:/Windows/Fonts');
     }
+  }
+  if (burn || watermark) {
     const directory = destination + '.captions';
     await mkdir(directory);
     try {
-      const cues = captionCues(edl, captionWords);
-      await writeFile(path.join(directory, 'captions.ass'), makeAss(edl,cues), { flag: 'wx' });
+      if (burn) {
+        const cues = captionCues(edl, captionWords);
+        await writeFile(path.join(directory, 'captions.ass'), makeAss(edl,cues), { flag: 'wx' });
+      }
+      if (watermark) await writeFile(path.join(directory,'watermark.png'),watermark.png,{flag:'wx'});
       await execute('ffmpeg', args, signal, onProgress, directory);
     } catch (error) {
-      if (/No such filter[^\r\n]*ass|Filter not found/i.test(error.message)) {
-throw new Error('Caption rendering requires FFmpeg with the libass ass filter', { cause: error });
+      if (burn && /No such filter[^\r\n]*ass|Filter not found/i.test(error.message)) {
+        throw new Error('Caption rendering requires FFmpeg with the libass ass filter', { cause: error });
       }
       throw error;
     } finally { await discardCaptions(directory); }

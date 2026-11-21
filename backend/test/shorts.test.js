@@ -15,6 +15,7 @@ const { app } = await import('../src/app.js');
 const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
 const { AnalysisRun, Transcript, Video, Moment } = await import('../src/models/media.js');
 const { User } = await import('../src/models/user.js');
+const { BrandKit } = await import('../src/models/brand.js');
 const { Short, Edit } = await import('../src/models/shorts.js');
 const { shortEdl } = await import('../src/modules/shorts/edl.js');
 const { dispatchRenders, processRender } = await import('../src/jobs/renderWorker.js');
@@ -224,6 +225,42 @@ test('caption edits pin an owned transcript across save and render and reject ch
     assert.deepEqual(captionWords,[{key:'0:0',w:'original',s:1,e:1.5,c:1}]);
   }});
   assert.equal(calls,1);
+});
+
+test('editor export accepts watermark bytes and settings atomically and retries use the snapshot', async () => {
+  const { auth,foreign,url } = await fixture();
+  const { body:{short} } = await request(app).post(url).set(auth).send({}).expect(201);
+  const userId = owner.id;
+  const old = {pos:'top-right',opacity:.5,scale:.2};
+  const kit = await BrandKit.create({userId,name:'Original',logoPng:Buffer.from([10]),hasLogo:true,watermark:old});
+  const endpoint = '/api/edits/'+short.editId;
+  const edl = (await request(app).get(endpoint).set(auth).expect(200)).body.edl;
+  const foreignOwnerKit = await BrandKit.create({userId:outsider.id,name:'Private',logoPng:Buffer.from([20]),watermark:old});
+  const put = id => request(app).put(endpoint).set(auth).set('If-Match','"1"').send({edl:{...edl,watermarkKitId:id}});
+  await put(foreignOwnerKit.id).expect(404);
+  await put(kit.id).expect(200);
+  const start = headers => request(app).post(endpoint+'/render').set(headers).set('If-Match','"2"');
+  await start(foreign).expect(404);
+  const accepted = await start(auth).expect(202);
+  assert.ok(!JSON.stringify(accepted.body).includes('renderWatermark'));
+  const scope = {userId,_id:short.id,delivery:1,renderRevision:2};
+  const row = await Short.findOne(scope).select('+renderWatermark');
+  assert.ok(row);
+  assert.deepEqual(Buffer.from(row.renderWatermark.png),Buffer.from([10]));
+  await BrandKit.updateOne({userId,_id:kit.id},{$set:{logoPng:Buffer.from([30]),
+    watermark:{pos:'bottom-left',opacity:.9,scale:.1}}});
+  await start(auth).expect(202);
+  const observed = [];
+  const run = attempt => processRender({data:{userId,shortId:short.id,delivery:1,attempt}},{
+    paths,render:async (_v,_e,_d,_s,{watermark}) => {
+      const {pos,opacity,scale,png} = watermark;
+      observed.push({pos,opacity,scale,png:Buffer.from(png)});
+      if (attempt===1) throw new Error('retry fixture');
+    },
+  });
+  await assert.rejects(run(1),/retry fixture/);
+  await run(2);
+  assert.deepEqual(observed,Array(2).fill({...old,png:Buffer.from([10])}));
 });
 
 test('draft Edit API checks owner, linked assets and revision, and serializes concurrent PUTs', async () => {

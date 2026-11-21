@@ -105,9 +105,10 @@ export function legacyEdit(input) {
   return edl;
 }
 
-export function renderTimeline(edl, { allowCaptions = false } = {}) {
+export function renderTimeline(edl, { allowCaptions = false, allowWatermark = false } = {}) {
   const supported = (ok, field) => requireEdl(ok, field, 'unsupported for CPU rendering');
   supported(allowCaptions || !edl.captions || edl.captions.enabled === false, 'captions');
+  supported(allowWatermark || !edl.watermarkKitId, 'watermark');
   supported(Object.hasOwn(layouts, edl.layout.preset), 'layout.preset');
   const [w,h] = edl.resolution;
   const shortEdge = Math.min(w,h);
@@ -160,7 +161,7 @@ export function checkApprovedEdit(edit, row, video, momentExists) {
   if (row.renderRevision != null) {
     requireEdl(edit.version === row.renderRevision, 'revision', 'saved export revision changed');
     const edl = validateEdl(edit.edl);
-    const { asset } = renderTimeline(edl, { allowCaptions: true });
+    const { asset } = renderTimeline(edl, { allowCaptions: true, allowWatermark: true });
     requireEdl(edl.id === String(row.momentId) && asset.path === 'video:'+video._id,
       'source', 'Edit does not match the owned Short source');
     return;
