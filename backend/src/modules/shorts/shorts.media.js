@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { mediaRoot } from '../videos/videos.storage.js';
 import layouts from './layouts.json' with { type: 'json' };
-import { legacyEdit, renderClip, shortEdl, validateEdl } from './edl.js';
+import { legacyEdit, renderTimeline, shortEdl, validateEdl } from './edl.js';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const renderRoot = path.resolve(mediaRoot, '..', 'renders');
@@ -87,45 +87,107 @@ export async function sourceDurationForEdit(video, end) {
   return Number(metadata.format?.duration);
 }
 
+function layoutGraph(input, edl, output, suffix = '') {
+  const [w,h] = edl.resolution;
+  const [base, overlay] = layouts[edl.layout.preset];
+  const crop = 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
+  if (!overlay) return input + crop + output;
+  const [back, front, bg, fg] = ['back','front','bg','fg'].map(name => '['+name+suffix+']');
+  return input + 'split' + back + front + ';' + back + crop + ',gblur=sigma=' + base.blur +
+    bg + ';' + front + 'scale=' + w + ':' + h + ':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1' + fg + ';' +
+    bg + fg + 'overlay=(W-w)/2:(H-h)/2' + output;
+}
+
+function timelineInputs(source, edl, clips, video, audio) {
+  const args = [], graph = [], picture = [], sound = [];
+  const [w,h] = edl.resolution;
+  let inputIndex = 0, cursor = 0;
+  function segment(start, end, clip) {
+    // Round absolute boundaries so fractional edits do not accumulate frame/sample drift.
+    const frames = Math.round(end * edl.fps) - Math.round(start * edl.fps);
+    const samples = Math.round(end * 48000) - Math.round(start * 48000);
+    if (clip && !frames) throw new Error('Clip '+clip.id+' is shorter than one visible output frame');
+    const index = inputIndex;
+    if (clip) {
+      args.push('-ss', String(clip.in), '-t', String(clip.out - clip.in), ...inputOptions, '-i', source);
+      inputIndex++;
+    }
+    if (frames > 0) {
+      const input = clip ? '['+index+':'+video.index+']setpts=PTS-STARTPTS,fps='+edl.fps+
+        ':start_time=0,tpad=stop_mode=clone:stop_duration=1,' : 'color=black:s='+w+'x'+h+':r='+edl.fps+',';
+      const label = '[v'+picture.length+']';
+      // Normalize source dimensions before concatenation. Gaps already have the target dimensions.
+      const trim = input+'trim=end_frame='+frames+',setpts=PTS-STARTPTS,';
+      const output = 'format=yuv420p'+label;
+      if (clip) {
+        const laidOut = '[layout'+index+']';
+        graph.push(layoutGraph(trim, edl, laidOut, index), laidOut+output);
+      } else graph.push(trim+'setsar=1,'+output);
+      picture.push(label);
+    }
+    if (samples > 0) {
+      const input = clip && audio ? '['+index+':'+audio.index+']aresample=48000:async=1:first_pts=0,'+
+        'aformat=channel_layouts=stereo,apad' : 'anullsrc=r=48000:cl=stereo';
+      const label = '[a'+sound.length+']';
+      graph.push(input+',atrim=end_sample='+samples+',asetpts=PTS-STARTPTS'+label);
+      sound.push(label);
+    }
+  }
+  for (const clip of clips) {
+    if (cursor < clip.start) segment(cursor,clip.start);
+    cursor = clip.start + clip.duration;
+    segment(clip.start,cursor,clip);
+  }
+  if (cursor < edl.duration) segment(cursor,edl.duration);
+  if (!picture.length || !sound.length) throw new Error('Timeline is shorter than one output frame or sample');
+  graph.push(picture.join('')+'concat=n='+picture.length+':v=1:a=0,setpts=N/('+edl.fps+'*TB)[v]',
+    sound.join('')+'concat=n='+sound.length+':v=0:a=1[a]');
+  return [...args,'-filter_complex',graph.join(';'),'-map','[v]','-map','[a]'];
+}
+
 export function renderArguments(source, inputEdl, metadata, destination) {
   const edl = validateEdl(inputEdl);
-  const { clip } = renderClip(edl);
-  const { in: start, out: end } = clip;
-  const layout = edl.layout.preset;
+  const { clips } = renderTimeline(edl);
   const video = metadata.streams?.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
   const timeline = Number(metadata.format?.duration);
   const videoDuration = Number(video?.duration);
   const videoOffset = Number(video?.start_time ?? 0) - Number(metadata.format?.start_time ?? 0);
-  if (!video || !Number.isInteger(video.index) || !Number.isFinite(timeline) ||
-      !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start < videoOffset ||
-      start >= end || end > timeline || (Number.isFinite(videoDuration) && end > videoOffset + videoDuration)) {
-    throw new Error('Moment range outside original video timeline');
+  if (!video || !Number.isInteger(video.index) || !Number.isFinite(timeline) || !Number.isFinite(videoOffset)) {
+    throw new Error('Invalid original video timeline');
   }
-  if (!Object.hasOwn(layouts, layout)) throw new Error('Unsupported layout');
-  const [base, overlay] = layouts[layout];
-  const [, , w, h] = base.dstRect;
-  const crop = 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
+  for (const clip of clips) {
+    if (clip.in < videoOffset || clip.out > timeline || (Number.isFinite(videoDuration) && clip.out > videoOffset + videoDuration)) {
+      throw new Error('Clip '+clip.id+' range outside original video timeline');
+    }
+  }
   const input = '[0:' + video.index + ']trim=duration=' + edl.duration + ',setpts=PTS-STARTPTS,';
-  const graph = overlay ? input + 'split[back][front];[back]' + crop + ',gblur=sigma=' + base.blur +
-    '[bg];[front]scale=' + w + ':' + h + ':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg];' +
-    '[bg][fg]overlay=(W-w)/2:(H-h)/2[v]' : input + crop + '[v]';
   const audio = metadata.streams.find(s => s.codec_type === 'audio');
   const duration = String(edl.duration);
-  return ['-nostdin','-v','error','-n','-ss',String(start),'-t',duration,...inputOptions,'-i',source,
+  const [first] = clips;
+  const single = clips.length === 1 && first.start === 0 && first.duration === edl.duration;
+  if (single && Math.round(edl.duration * edl.fps) === 0) {
+    throw new Error('Clip '+first.id+' is shorter than one visible output frame');
+  }
+  const inputs = single ? ['-ss',String(first.in),'-t',duration,...inputOptions,'-i',source,
     ...(audio ? [] : ['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']),
-    '-filter_complex',graph,'-map','[v]','-map',audio ? '0:' + audio.index : '1:a:0',
+    '-filter_complex',layoutGraph(input, edl, '[v]'),'-map','[v]','-map',audio ? '0:' + audio.index : '1:a:0',
     '-af','aresample=async=1:first_pts=0,atrim=duration=' + duration +
-      ',loudnorm,aresample=48000,apad,atrim=duration=' + duration,
+      ',loudnorm,aresample=48000,apad,atrim=duration=' + duration] : timelineInputs(source, edl, clips, video, audio);
+  const args = ['-nostdin','-v','error','-n',...inputs,
     '-t',duration,'-sn','-dn','-map_metadata','-1','-c:v','libx264','-preset','medium','-crf','18',
     '-pix_fmt','yuv420p','-r',String(edl.fps),'-c:a','aac','-b:a','192k','-ar','48000',
     '-movflags','+faststart','-progress','pipe:1',destination];
+  if (args.reduce((n, arg) => n + arg.length + 3, 0) > 30000) throw new Error('Render command too large; reduce clips or gaps');
+  return args;
 }
 
-export function verifyOutput(data, duration, [width,height] = [1080,1920]) {
+export function verifyOutput(data, duration, [width,height] = [1080,1920], fps = 30) {
   const streams = data.streams ?? [];
   const v = streams.find(s => s.codec_type === 'video'), a = streams.find(s => s.codec_type === 'audio');
+  const rate = /^(\d+)\/(\d+)$/.exec(v?.avg_frame_rate);
   if (!data.format?.format_name?.split(',').includes('mp4') ||
       streams.length !== 2 || v?.codec_name !== 'h264' || v.width !== width || v.height !== height ||
+      !rate || Number(rate[2]) <= 0 || Number(rate[1]) / Number(rate[2]) !== fps ||
       a?.codec_name !== 'aac' || ![v,a].every(s => Number(s.duration) > 0 &&
         Math.abs(Number(s.duration) - duration) <= 0.1000000001)) throw new Error('Rendered MP4 failed stream or duration verification');
 }
@@ -133,7 +195,7 @@ export function verifyOutput(data, duration, [width,height] = [1080,1920]) {
 export async function renderMedia(video, input, destination, signal, { execute = run, sourceRoot = mediaRoot, onProgress } = {}) {
   const old = legacyEdit(input);
   let edl = old ? null : validateEdl(input);
-  const assetPath = old ? 'video:'+old.videoId : renderClip(edl).asset.path;
+  const assetPath = old ? 'video:'+old.videoId : renderTimeline(edl).asset.path;
   if (assetPath !== 'video:'+video._id) throw new Error('EDL asset path must reference the owned original video');
   const token = path.basename(destination, '.mp4');
   const shortId = path.basename(path.dirname(destination));
@@ -149,6 +211,6 @@ export async function renderMedia(video, input, destination, signal, { execute =
   if (old) edl = shortEdl(old, Number(metadata.format?.duration));
   await execute('ffmpeg', renderArguments(source, edl, metadata, destination), signal, onProgress);
   await checkOutput(destination);
-  verifyOutput(await probe(destination, signal, execute), edl.duration, edl.resolution);
+  verifyOutput(await probe(destination, signal, execute), edl.duration, edl.resolution, edl.fps);
 }
 

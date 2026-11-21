@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const old = { version: 1, ...range, layout: 'gameplay_full', regions: layouts.ga
 const meta = { format: { duration: '20' }, streams: [{ index: 0, codec_type: 'video', duration: '20' },
   { index: 1, codec_type: 'audio' }] };
 const output = { format: { format_name: 'mp4' }, streams: [
-  { codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, duration: '16.0' },
+  { codec_type: 'video', codec_name: 'h264', avg_frame_rate: '30/1', width: 1080, height: 1920, duration: '16.0' },
   { codec_type: 'audio', codec_name: 'aac', duration: '16.0' },
 ] };
 const expected = async name => JSON.parse(await readFile(new URL('./fixtures/edl/'+name+'.argv.json', import.meta.url)));
@@ -147,3 +148,80 @@ test('ffprobe verification uses requested EDL dimensions and independent per-str
     s.duration = '16.0';
   }
 });
+
+function montage(layout) {
+  const d = make(layout);
+  d.duration = 2;
+  d.fps = d.export.fps = 24;
+  d.resolution = [720,720];
+  d.export.width = d.export.height = 720;
+  d.layout = { preset: layout, regions: d.layout.regions.map(r => ({ ...r, dstRect: [0,0,720,720] })) };
+  const [base] = d.tracks[0].items;
+  d.tracks[0].items = [
+    { ...base, id:'red', start:1.25, duration:0.5, in:0.25, out:0.75 },
+    { ...base, id:'blue', start:0.25, duration:0.5, in:1.25, out:1.75 },
+  ];
+  return d;
+}
+
+test('a valid full-span single clip must round to at least one output frame before FFmpeg', () => {
+  const edl = make();
+  const clip = edl.tracks[0].items[0];
+  clip.in = 0;
+  edl.duration = clip.duration = clip.out = 0.01;
+  assert.doesNotThrow(() => validateEdl(edl));
+  const build = () => renderArguments('original.mp4', edl, meta, 'attempt.mp4');
+  assert.throws(build, /Clip clip is shorter than one visible output frame/);
+  edl.duration = clip.duration = clip.out = 0.5 / edl.fps;
+  assert.doesNotThrow(build);
+});
+
+test('timeline bounds, split continuity, probe ranges and command budgets', () => {
+  const args = d => renderArguments('original.mp4',d,meta,'out.mp4');
+  const split = make();
+  const [item] = split.tracks[0].items;
+  split.tracks[0].items = [{ ...item, duration:8, out:10 }, { ...item, id:'right', start:8, duration:8, in:10 }];
+  assert.deepEqual(args(split).filter((_,i,a) => a[i-1] === '-ss'), ['2','10']);
+  const d = montage('gameplay_full');
+  assert.throws(() => renderArguments('video', d, { ...meta, format:{duration:'1.5'} }, 'out'), /blue.*outside/);
+  d.tracks[0].items = [];
+  assert.throws(() => args(d), /at least one/);
+  d.duration = 33;
+  d.tracks[0].items = Array.from({length:33}, (_,i) => ({...item,id:String(i),start:i,duration:1,in:0,out:1}));
+  assert.throws(() => args(d), /32 clips/);
+  d.tracks[0].items.pop();
+  assert.throws(() => renderArguments('x'.repeat(1000),d,meta,'out'), /too large/);
+  for (const avg_frame_rate of ['24/1','0/0','',undefined]) {
+    const probe = structuredClone(output);
+    probe.streams[0].avg_frame_rate = avg_frame_rate;
+    assert.throws(() => verifyOutput(probe,16), /verification/);
+  }
+});
+
+for (const [preset,hasAudio] of [['gameplay_full',true],['blur_fill',false]]) {
+  test('decoded montage: '+preset+', reordered cuts, three black gaps and '+(hasAudio?'aligned tone':'silent fallback'), async () => {
+    const dir = await mkdtemp(path.join(tmpdir(),'clipforge-montage-'));
+    const source = path.join(dir,'source.mp4'), dest = path.join(dir,'render.mp4');
+    const ff = args => execFileSync('ffmpeg',['-nostdin','-v','error',...args]);
+    const probe = file => JSON.parse(execFileSync('ffprobe',['-v','error','-show_format','-show_streams','-of','json',file]));
+    try {
+      ff(['-f','lavfi','-i',"color=red:s=96x64:r=24:d=2,drawbox=color=blue:t=fill:enable='gte(t,1)'",
+        ...(hasAudio ? ['-f','lavfi','-i',"aevalsrc='if(lt(t,1),0.3*sin(2*PI*440*t),0)':s=48000:d=2",'-c:a','aac'] : []),
+        '-c:v','libx264',source]);
+      ff(renderArguments(source,montage(preset),probe(source),dest));
+      verifyOutput(probe(dest),2,[720,720],24);
+      const pixels = ff(['-i',dest,'-an','-vf','scale=1:1','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+      const pcm = ff(['-i',dest,'-vn','-ac','1','-ar','48000','-f','s16le','pipe:1']);
+      assert.equal(pixels.length,48*3);
+      for (const [t,color] of [[0.125,'black'],[0.5,'blue'],[1,'black'],[1.5,'red'],[1.875,'black']]) {
+        const offset = Math.round(t*24)*3;
+        const [r,g,b] = pixels.subarray(offset,offset+3);
+        if (color === 'black') assert.ok(Math.max(r,g,b)<12);
+        else assert.ok(color === 'red' ? r>180 && b<50 : b>180 && r<50);
+        let peak = 0;
+        for (let i = t*48000; i < t*48000+960; i++) peak = Math.max(peak,Math.abs(pcm.readInt16LE(i*2)));
+        assert.ok(hasAudio && color === 'red' ? peak>100 : peak<10, 'unexpected audio at '+t+': '+peak);
+      }
+    } finally { await rm(dir,{recursive:true,force:true}); }
+  });
+}

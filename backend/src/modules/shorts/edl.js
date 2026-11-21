@@ -105,34 +105,53 @@ export function legacyEdit(input) {
   return edl;
 }
 
-export function renderClip(edl) {
-  const supported = (ok, field) => requireEdl(ok, field, 'unsupported for single-clip CPU rendering');
+export function renderTimeline(edl) {
+  const supported = (ok, field) => requireEdl(ok, field, 'unsupported for CPU rendering');
   supported(edl.captions === null, 'captions');
   supported(Object.hasOwn(layouts, edl.layout.preset), 'layout.preset');
-  supported(equal(edl.layout.regions, layouts[edl.layout.preset]), 'layout.regions');
-  supported(equal(edl.resolution, [1080,1920]), 'resolution (T12 preset canvas)');
-  supported(edl.fps === 30, 'fps (T12 preset frame rate)');
+  const [w,h] = edl.resolution;
+  const shortEdge = Math.min(w,h);
+  supported([720,1080].includes(shortEdge) && (w === h || Math.max(w,h) * 9 === shortEdge * 16), 'resolution');
+  const regions = layouts[edl.layout.preset].map(region => ({ ...region, dstRect: [0,0,w,h] }));
+  supported(equal(edl.layout.regions, regions), 'layout.regions (scale preset regions to the canvas)');
+  supported([24,30].includes(edl.fps), 'fps');
   supported(edl.export.format === 'mp4', 'export.format');
   supported(edl.export.bitrate === null, 'export.bitrate');
-  let clip;
+  const clips = [];
+  let videoTrack;
   for (const track of edl.tracks) {
     for (const item of track.items) {
       const where = 'tracks['+track.id+'].items['+item.id+']';
       supported(track.type === 'video', where+' ('+track.type+' track)');
-      supported(!clip, where+' (additional clip)');
-      supported(item.start === 0 && item.duration === edl.duration, where+'.start/duration');
+      supported(!videoTrack || videoTrack === track, where+' (additional video track)');
+      videoTrack = track;
+      supported(clips.length < 32, where+' (maximum 32 clips)');
       for (const [field, neutral] of Object.entries({ speed:1, reverse:false, volume:1, fadeIn:0, fadeOut:0 })) {
         supported((item[field] ?? neutral) === neutral, where+'.'+field);
       }
       supported(!item.transform || equal(item.transform, identity), where+'.transform');
       supported(Object.values(item.keyframes ?? {}).every(frames => !frames.length), where+'.keyframes');
       supported(!item.transition || item.transition.type === 'none', where+'.transition');
-      clip = item;
+      clips.push(item);
     }
   }
-  supported(clip, 'tracks (one video clip required)');
-  const asset = edl.assets.find(a => a.id === clip.assetId);
+  supported(clips.length, 'tracks (at least one video clip required)');
+  clips.sort((a,b) => a.start - b.start);
+  let end = 0;
+  for (const clip of clips) {
+    supported(clip.start >= end - 1e-9, 'item '+clip.id+' (overlapping additional clip)');
+    end = clip.start + clip.duration;
+  }
+  const [asset] = edl.assets;
   supported(edl.assets.length === 1 && asset.kind === 'video', 'assets (one original video required)');
+  return { clips, asset };
+}
+
+export function renderClip(edl) {
+  const { clips, asset } = renderTimeline(edl);
+  const [clip] = clips;
+  requireEdl(clips.length === 1 && clip.start === 0 && clip.duration === edl.duration &&
+    equal(edl.resolution, [1080,1920]) && edl.fps === 30, 'tracks', 'unsupported for approved Short');
   return { clip, asset };
 }
 

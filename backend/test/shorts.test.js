@@ -37,7 +37,7 @@ after(async () => {
 const metadata = { format: { duration: '5' }, streams: [
   { codec_type: 'video', index: 0, duration: '5' }, { codec_type: 'audio', index: 1 },
 ] };
-const valid = { format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2' }, streams: [{ codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, duration: '1' },
+const valid = { format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2' }, streams: [{ codec_type: 'video', codec_name: 'h264', avg_frame_rate: '30/1', width: 1080, height: 1920, duration: '1' },
   { codec_type: 'audio', codec_name: 'aac', duration: '1' }] };
 const edl = { layout: 'gameplay_full', start: 1, end: 2 };
 const commandEdl = (changes = {}) => shortEdl({ videoId: 'a'.repeat(24), momentId: 'b'.repeat(24),
