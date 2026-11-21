@@ -32,6 +32,7 @@ export function editApi(id, token, signal) {
   return { read: () => request('GET'), save: (edl, version) => request('PUT', edl, version),
     start: version => request('POST', undefined, version, '/render'),
     status: () => request('GET', undefined, undefined, '/render-status'),
+    captionTranscript: latest => request('GET', undefined, undefined, '/caption-transcript' + (latest ? '?latest=1' : '')),
     async download(shortId) {
       const response = await fetch(new URL('/api/shorts/' + encodeURIComponent(shortId) + '/file', origin), {
         headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal,

@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rmdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { mediaRoot } from '../videos/videos.storage.js';
 import layouts from './layouts.json' with { type: 'json' };
 import { legacyEdit, renderTimeline, shortEdl, validateEdl } from './edl.js';
+import { captionCues, captionsEnabled } from '../../../../shared/edl/captions.mjs';
+import { captionFilter, makeAss, windowsFonts } from './ass.js';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const renderRoot = path.resolve(mediaRoot, '..', 'renders');
@@ -45,15 +47,28 @@ export async function checkOutput(file) {
   if (!info.isFile() || info.nlink !== 1 || !info.size) throw new Error('Invalid rendered file');
 }
 
-export async function discardAttempt(short, token, options) {
-  try { await unlink(await attemptPath(short, token, options)); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
+async function discardCaptions(directory) {
+  try {
+    await canonical(directory);
+    await unlink(path.join(directory, 'captions.ass')).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    await rmdir(directory);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
 
-function run(program, args, signal, onProgress) {
+export async function discardAttempt(short, token, options) {
+  try {
+    const output = await attemptPath(short, token, options);
+    await discardCaptions(output + '.captions');
+    await unlink(output);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function run(program, args, signal, onProgress, cwd) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { shell: false, windowsHide: true, stdio: ['ignore','pipe','pipe'], signal });
+    const child = spawn(program, args, { shell: false, windowsHide: true, stdio: ['ignore','pipe','pipe'], signal, cwd });
     let stdout = '', stderr = '', failure;
     if (program === 'ffmpeg') {
       const lines = createInterface({ input: child.stdout });
@@ -145,9 +160,9 @@ function timelineInputs(source, edl, clips, video, audio) {
   return [...args,'-filter_complex',graph.join(';'),'-map','[v]','-map','[a]'];
 }
 
-export function renderArguments(source, inputEdl, metadata, destination) {
+export function renderArguments(source, inputEdl, metadata, destination, burnCaptions = false) {
   const edl = validateEdl(inputEdl);
-  const { clips } = renderTimeline(edl);
+  const { clips } = renderTimeline(edl, { allowCaptions: burnCaptions });
   const video = metadata.streams?.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
   const timeline = Number(metadata.format?.duration);
   const videoDuration = Number(video?.duration);
@@ -173,6 +188,10 @@ export function renderArguments(source, inputEdl, metadata, destination) {
     '-filter_complex',layoutGraph(input, edl, '[v]'),'-map','[v]','-map',audio ? '0:' + audio.index : '1:a:0',
     '-af','aresample=async=1:first_pts=0,atrim=duration=' + duration +
       ',loudnorm,aresample=48000,apad,atrim=duration=' + duration] : timelineInputs(source, edl, clips, video, audio);
+  if (burnCaptions) {
+    inputs[inputs.indexOf('-filter_complex')+1] += ';[v]'+captionFilter+'[captioned]';
+    inputs[inputs.indexOf('-map')+1] = '[captioned]';
+  }
   const args = ['-nostdin','-v','error','-n',...inputs,
     '-t',duration,'-sn','-dn','-map_metadata','-1','-c:v','libx264','-preset','medium','-crf','18',
     '-pix_fmt','yuv420p','-r',String(edl.fps),'-c:a','aac','-b:a','192k','-ar','48000',
@@ -192,10 +211,14 @@ export function verifyOutput(data, duration, [width,height] = [1080,1920], fps =
         Math.abs(Number(s.duration) - duration) <= 0.1000000001)) throw new Error('Rendered MP4 failed stream or duration verification');
 }
 
-export async function renderMedia(video, input, destination, signal, { execute = run, sourceRoot = mediaRoot, onProgress } = {}) {
+export async function renderMedia(video, input, destination, signal, {
+  execute = run, sourceRoot = mediaRoot, onProgress, captionWords,
+} = {}) {
   const old = legacyEdit(input);
   let edl = old ? null : validateEdl(input);
-  const assetPath = old ? 'video:'+old.videoId : renderTimeline(edl).asset.path;
+  const burn = !old && captionsEnabled(edl);
+  const assetPath = old ? 'video:'+old.videoId :
+    renderTimeline(edl, { allowCaptions: burn && Boolean(captionWords?.length) }).asset.path;
   if (assetPath !== 'video:'+video._id) throw new Error('EDL asset path must reference the owned original video');
   const token = path.basename(destination, '.mp4');
   const shortId = path.basename(path.dirname(destination));
@@ -209,7 +232,28 @@ export async function renderMedia(video, input, destination, signal, { execute =
   const source = await originalPath(video, sourceRoot);
   const metadata = await probe(source, signal, execute);
   if (old) edl = shortEdl(old, Number(metadata.format?.duration));
-  await execute('ffmpeg', renderArguments(source, edl, metadata, destination), signal, onProgress);
+  const args = renderArguments(source, edl, metadata, destination, burn);
+  if (burn) {
+    try {
+      const arial = path.join(windowsFonts, 'arial.ttf');
+      await canonical(path.resolve(arial));
+      if (!(await lstat(arial)).isFile()) throw new Error('Invalid Arial font');
+    } catch {
+      throw new Error('Caption rendering requires installed Arial in C:/Windows/Fonts');
+    }
+    const directory = destination + '.captions';
+    await mkdir(directory);
+    try {
+      const cues = captionCues(edl, captionWords);
+      await writeFile(path.join(directory, 'captions.ass'), makeAss(edl,cues), { flag: 'wx' });
+      await execute('ffmpeg', args, signal, onProgress, directory);
+    } catch (error) {
+      if (/No such filter[^\r\n]*ass|Filter not found/i.test(error.message)) {
+throw new Error('Caption rendering requires FFmpeg with the libass ass filter', { cause: error });
+      }
+      throw error;
+    } finally { await discardCaptions(directory); }
+  } else await execute('ffmpeg', args, signal, onProgress);
   await checkOutput(destination);
   verifyOutput(await probe(destination, signal, execute), edl.duration, edl.resolution, edl.fps);
 }

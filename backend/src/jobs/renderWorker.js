@@ -10,6 +10,8 @@ import { User } from '../models/user.js';
 import { availableVideo } from '../modules/analysis/analysis.service.js';
 import { attemptPath, discardAttempt, renderMedia } from '../modules/shorts/shorts.media.js';
 import { maxAttempts } from '../modules/shorts/shorts.service.js';
+import { captionsEnabled } from '../../../shared/edl/captions.mjs';
+import { verifyEditCaptions } from '../modules/edits/editCaptions.js';
 
 const queueName = 'clipforge-render';
 const jobId = row => ['render', row._id, 'v1', row.delivery, row.attempt].join('-');
@@ -53,7 +55,8 @@ export async function processRender(job, { render = renderMedia, paths, signal }
       const percent = Math.min(99, Math.max(0, Math.floor(seconds * 100 / edit.edl.duration)));
       void recordRenderProgress(scope, token, percent).catch(error => console.error('Render progress:', error.message));
     };
-    await render(video, edit.edl, destination, signal, { onProgress });
+    const captionWords = captionsEnabled(edit.edl) ? await verifyEditCaptions(userId, row.videoId, edit.edl) : undefined;
+    await render(video, edit.edl, destination, signal, { onProgress, captionWords });
     signal?.throwIfAborted();
     // The attempt-specific file becomes visible only through this conditional write.
     const result = await Short.updateOne({ ...scope, status: 'rendering', attemptToken: token },

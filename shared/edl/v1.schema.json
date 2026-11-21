@@ -151,7 +151,23 @@
       "properties": {
         "source": {"type": "string", "minLength": 1},
         "presetId": {"type": "string", "minLength": 1},
-        "offset": {"type": "number"}
+        "offset": {"type": "number"},
+        "enabled": {"type": "boolean"},
+        "transcriptDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "wordOverrides": {
+          "type": "array", "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {"type": "string", "pattern": "^[0-9]{1,9}:[0-9]{1,4}$"},
+              "w": {"type": "string", "maxLength": 180},
+              "s": {"type": "number", "minimum": 0},
+              "e": {"type": "number", "minimum": 0}
+            },
+            "required": ["key", "w", "s", "e"],
+            "additionalProperties": false
+          }
+        }
       },
       "required": ["source", "presetId", "offset"],
       "additionalProperties": false

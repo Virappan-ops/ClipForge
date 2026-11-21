@@ -15,3 +15,7 @@
 .timeline-label { flex: 1; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-clip [data-edge] { width: .55rem; max-width: 30%; background: var(--border); cursor: ew-resize; }
 .timeline-playhead { position: absolute; inset-block: 0; border-left: 2px solid var(--focus); pointer-events: none; }
+.editor-caption-preview { pointer-events: none; position: absolute; bottom: 11%; inset-inline: 6%; text-align: center; overflow-wrap: anywhere; font: 1rem Arial, sans-serif; color: var(--caption-text); paint-order: stroke fill; -webkit-text-stroke: 2px var(--caption-outline); }
+.editor-caption-preview span[data-highlighted=true] { color: var(--caption-classic-highlight); }
+.editor-caption-preview[data-preset=bold-v1] { bottom: 15%; font-size: 1.15rem; -webkit-text-stroke-width: 3px; }
+.editor-caption-preview[data-preset=bold-v1] span[data-highlighted=true] { color: var(--caption-bold-highlight); }

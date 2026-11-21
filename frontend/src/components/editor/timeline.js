@@ -120,7 +120,7 @@ export function needsRenderWarning(edl) {
   const exp = edl.export;
   if (clips.length > 32 || ![720,1080].includes(edge) || (w !== h && Math.max(w,h)*9 !== edge*16) ||
       ![24,30].includes(edl.fps) || exp.width !== w || exp.height !== h || exp.fps !== edl.fps ||
-      exp.format !== 'mp4' || exp.bitrate !== null || edl.captions !== null || !preset ||
+exp.format !== 'mp4' || exp.bitrate !== null || !preset ||
       edl.assets[0].kind !== 'video' || JSON.stringify(edl.layout.regions) !==
       JSON.stringify(preset.map(region => ({ ...region, dstRect: [0,0,w,h] })))) return true;
   return clips.some((item,i) => item.assetId !== edl.assets[0].id ||

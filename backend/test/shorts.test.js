@@ -13,7 +13,7 @@ process.env.JWT_ACCESS_SECRET = randomUUID();
 process.env.JWT_REFRESH_SECRET = randomUUID();
 const { app } = await import('../src/app.js');
 const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
-const { Video, Moment } = await import('../src/models/media.js');
+const { AnalysisRun, Transcript, Video, Moment } = await import('../src/models/media.js');
 const { User } = await import('../src/models/user.js');
 const { Short, Edit } = await import('../src/models/shorts.js');
 const { shortEdl } = await import('../src/modules/shorts/edl.js');
@@ -182,6 +182,48 @@ test('legacy draft needs a fresh save and displaced progress cannot overwrite a 
   await Short.updateOne(scope,{ status:'ready', renderPercent:100 });
   assert.equal((await recordRenderProgress({...old,delivery:2},token,110)).matchedCount,0);
   assert.equal((await Short.findOne(scope)).renderPercent,100);
+});
+
+test('caption edits pin an owned transcript across save and render and reject changed words before execution', async () => {
+  const { auth, foreign, url, video } = await fixture();
+  const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);
+  const userId = owner.id, videoId = video.id;
+  async function transcript(w) {
+    const run = await AnalysisRun.create({userId,videoId,stages:[{name:'transcribe',status:'completed'}]});
+    const chunk = await Transcript.create({userId,videoId,analysisRunId:run._id,chunkIndex:0,words:[{w,s:1,e:1.5,c:1}]});
+    return {run,chunk};
+  }
+  const {run,chunk} = await transcript('original');
+  const endpoint = '/api/edits/'+short.editId;
+  await request(app).get(endpoint+'/caption-transcript').set(foreign).expect(404);
+  const {body: {source,transcriptDigest}} = await request(app).get(endpoint+'/caption-transcript').set(auth).expect(200);
+  assert.equal(source,run.id);
+  const {body: {edl}} = await request(app).get(endpoint).set(auth).expect(200);
+  edl.captions = {source,transcriptDigest,offset:0,presetId:'classic-v1',
+    wordOverrides:[{key:'0:0',w:'edited',s:1.1,e:1.4}]};
+  const save = (revision,doc) => request(app).put(endpoint).set(auth).set('If-Match','"'+revision+'"').send({edl:doc});
+  const invalid = {...edl,captions:{...edl.captions,transcriptDigest:'a'.repeat(64)}};
+  const fail = await save(1,invalid).expect(422);
+  assert.equal(fail.body.error.code,'CAPTION_TRANSCRIPT_CHANGED');
+  assert.equal((await request(app).get(endpoint).set(auth)).body.version,1);
+  await save(1,edl).expect(200);
+  await transcript('newer transcript');
+  assert.equal((await request(app).get(endpoint+'/caption-transcript').set(auth)).body.source,source);
+  assert.deepEqual((await request(app).get(endpoint).set(auth)).body.edl.captions,edl.captions);
+  await request(app).post(endpoint+'/render').set(auth).set('If-Match','"2"').expect(202);
+  const job = {data:{shortId:short.id,userId,delivery:1,attempt:1}};
+  await Transcript.updateOne({userId,videoId,_id:chunk._id},{$set:{'words.0.w':'changed'}});
+  let calls = 0;
+  await assert.rejects(processRender(job,{paths,render:async () => { calls++; }}),
+    {code:'CAPTION_TRANSCRIPT_CHANGED'});
+  assert.equal(calls,0);
+  assert.deepEqual((await Edit.findOne({userId,_id:short.editId})).edl.captions,edl.captions);
+  await Transcript.updateOne({userId,videoId,_id:chunk._id},{$set:{'words.0.w':'original'}});
+  await processRender({data:{...job.data,attempt:2}}, {paths, render:async (_video,_edl,_path,_signal,{captionWords}) => {
+    calls++;
+    assert.deepEqual(captionWords,[{key:'0:0',w:'original',s:1,e:1.5,c:1}]);
+  }});
+  assert.equal(calls,1);
 });
 
 test('draft Edit API checks owner, linked assets and revision, and serializes concurrent PUTs', async () => {

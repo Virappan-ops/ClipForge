@@ -7,6 +7,8 @@ import Preview, { togglePlay } from '../../components/editor/Preview.jsx';
 import { wantsShortcut } from '../../components/editor/timeline.js';
 import Timeline from '../../components/editor/Timeline.jsx';
 import ExportDialog from '../../components/editor/ExportDialog.jsx';
+import CaptionsPanel from '../../components/editor/CaptionsPanel.jsx';
+import { useEditorCaptions } from '../../hooks/useEditorCaptions.js';
 import { createEditorStore } from '../../store/editor.js';
 import layouts from '../../../../backend/src/modules/shorts/layouts.json';
 
@@ -46,6 +48,7 @@ function Session({ id }) {
   const [loginError, setLoginError] = useState('');
   const ui = useStore(store);
   useEditorAutosave(store, id, token);
+  const caption = useEditorCaptions(id, token, ui, store);
   useEffect(() => {
     if (!id || !(ui.dirty || ui.saveStatus === 'saving')) return;
     const unload = event => { event.preventDefault(); event.returnValue = ''; };
@@ -89,8 +92,9 @@ function Session({ id }) {
       {!locked && <button onClick={() => store.setState({ saved: ui.conflict.edl, revision: ui.conflict.version,
         dirty: true, conflict: null, saveStatus: 'idle' })}>Overwrite server changes</button>}
     </section>}
-    {id && <ExportDialog id={id} token={token} store={store} ui={ui} />}
-    <Preview store={store} ui={ui} token={token} />
+    {id && <ExportDialog id={id} token={token} store={store} ui={ui} caption={caption} />}
+    <Preview store={store} ui={ui} token={token} cues={caption.cues} />
+    {id && <CaptionsPanel caption={caption} edl={ui.edl} onChange={ui.change} locked={locked} />}
     <button disabled={locked || !ui.past.length} onClick={() => ui.history('undo')}>Undo</button>
     <button disabled={locked || !ui.future.length} onClick={() => ui.history('redo')}>Redo</button>
     <fieldset disabled={locked}><Timeline edl={ui.edl} onChange={ui.change} store={store} /></fieldset>

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { HttpError } from '../../utils/httpError.js';
-import { getOwnedEdit, saveOwnedEdit } from './edits.service.js';
+import { getCaptionTranscript, getOwnedEdit, saveOwnedEdit } from './edits.service.js';
 
 import { renderStatus, startExport } from './edits.render.js';
 
@@ -13,6 +13,9 @@ function send(res, edit) {
   res.set('Cache-Control', 'no-store').set('ETag', '"' + edit.version + '"').json(edit);
 }
 editsRouter.get('/:id', async (req, res) => send(res, await getOwnedEdit(req.user._id, req.params.id)));
+editsRouter.get('/:id/caption-transcript', async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await getCaptionTranscript(req.user._id, req.params.id, req.query.latest === '1'));
+});
 editsRouter.get('/:id/render-status', async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await renderStatus(req.user._id, req.params.id));
 });

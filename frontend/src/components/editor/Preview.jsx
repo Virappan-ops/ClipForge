@@ -54,7 +54,7 @@ function MediaLayer({ id, layer, token, playing, ready }) {
   </>;
 }
 
-export default function Preview({ store, ui, token }) {
+export default function Preview({ store, ui, token, cues = [] }) {
   const canvas = useRef(null);
   const ready = useRef(new Set());
   useEffect(() => {
@@ -73,6 +73,8 @@ export default function Preview({ store, ui, token }) {
     return () => cancelAnimationFrame(frame);
   }, [ui.playing, store, token]);
   const active = activeItems(ui.edl, ui.playhead);
+  const time = ui.playhead * 100;
+  const phrase = cues.find(cue => time >= cue.s && time < cue.e);
   useEffect(() => {
     const ctx = canvas.current.getContext('2d');
     ctx.clearRect(0, 0, 360, 640);
@@ -90,6 +92,9 @@ export default function Preview({ store, ui, token }) {
           <p key={layer.item.id}>Preview unavailable for this clip.</p>;
       })}
       <canvas ref={canvas} width="360" height="640" className="pointer-events-none absolute inset-0 h-full w-full" />
+      {phrase && <div aria-label="Caption preview" className="editor-caption-preview" data-preset={ui.edl.captions.presetId}>
+        {phrase.words.map(({w,s}, index) => <span key={index} data-highlighted={time >= s}>{w}{' '}</span>)}
+      </div>}
     </div>
     <button onClick={() => togglePlay(store)}>{ui.playing ? 'Pause' : 'Play'}</button>
     <small> Approximate proxy preview with plain text. Layout, styling and effects are omitted.</small>

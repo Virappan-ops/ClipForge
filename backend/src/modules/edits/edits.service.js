@@ -4,6 +4,7 @@ import { Video } from '../../models/media.js';
 import { HttpError } from '../../utils/httpError.js';
 import { legacyEdit, shortEdl, validateEdl } from '../shorts/edl.js';
 import { sourceDurationForEdit } from '../shorts/shorts.media.js';
+import { captionTranscript, verifyEditCaptions } from './editCaptions.js';
 
 const missing = () => new HttpError(404, 'NOT_FOUND', 'Edit unavailable');
 const changed = () => new HttpError(409, 'REVISION_CHANGED', 'Review the current server revision');
@@ -53,6 +54,11 @@ export async function getOwnedEdit(userId, id) {
   return envelope(edit, short, shortEdl(old, await sourceDurationForEdit(video, old.end)));
 }
 
+export async function getCaptionTranscript(userId, id, useLatest) {
+  const { edit, short } = await linked(userId, id);
+  return captionTranscript(userId, short.videoId, useLatest ? undefined : edit.edl.captions?.source);
+}
+
 export async function saveOwnedEdit(userId, id, version, input) {
   const current = await getOwnedEdit(userId, id);
   if (current.shortStatus !== 'draft') throw new HttpError(409, 'EDIT_LOCKED', 'Editing locked: Short is ' + current.shortStatus);
@@ -68,6 +74,11 @@ export async function saveOwnedEdit(userId, id, version, input) {
         !/^video:[0-9a-f]{24}$/.test(asset.path) || !await Video.exists({ userId, _id: asset.path.slice(6) })) {
       throw new HttpError(400, 'INVALID_ASSET', 'Unsupported or unavailable source asset');
     }
+  }
+  if (edl.captions) {
+    const short = await Short.findOne({ userId, _id: current.shortId, editId: id }).select('videoId').lean();
+    if (!short) throw missing();
+    await verifyEditCaptions(userId, short.videoId, edl);
   }
   const token = randomUUID();
   const short = await Short.findOneAndUpdate({ userId, _id: current.shortId, editId: id, status: 'draft',
