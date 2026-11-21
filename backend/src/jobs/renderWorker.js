@@ -25,6 +25,11 @@ async function cleanRetired(scope, token, paths) {
   await Short.updateOne({ userId: scope.userId, _id: scope._id }, { $pull: { retiredTokens: token } });
 }
 
+export function recordRenderProgress(scope, token, percent) {
+  return Short.updateOne({ _id: scope._id, userId: scope.userId, delivery: scope.delivery,
+    attempt: scope.attempt, attemptToken: token, status: 'rendering' }, { $max: { renderPercent: percent } });
+}
+
 export async function processRender(job, { render = renderMedia, paths, signal } = {}) {
   const { shortId, userId, delivery, attempt } = job.data;
   if (![shortId,userId].every(mongoose.isObjectIdOrHexString) || !Number.isSafeInteger(delivery) ||
@@ -32,7 +37,7 @@ export async function processRender(job, { render = renderMedia, paths, signal }
   const scope = { _id: shortId, userId, delivery, attempt };
   const token = randomUUID();
   const row = await Short.findOneAndUpdate({ ...scope, status: 'approved' },
-    { $set: { status: 'rendering', attemptToken: token } }, { returnDocument: 'after' });
+    { $set: { status: 'rendering', attemptToken: token, renderPercent: 0 } }, { returnDocument: 'after' });
   if (!row) return;
   try {
     signal?.throwIfAborted();
@@ -41,11 +46,18 @@ export async function processRender(job, { render = renderMedia, paths, signal }
     const moment = await Moment.exists({ _id: row.momentId, userId, videoId: video._id });
     checkApprovedEdit(edit, row, video, moment);
     const destination = await attemptPath(scope, token, { ...paths, create: true });
-    await render(video, edit.edl, destination, signal);
+    let lastWrite = 0;
+    const onProgress = seconds => {
+      if (!row.renderRevision || !Number.isFinite(seconds) || Date.now() - lastWrite < 1000) return;
+      lastWrite = Date.now();
+      const percent = Math.min(99, Math.max(0, Math.floor(seconds * 100 / edit.edl.duration)));
+      void recordRenderProgress(scope, token, percent).catch(error => console.error('Render progress:', error.message));
+    };
+    await render(video, edit.edl, destination, signal, { onProgress });
     signal?.throwIfAborted();
     // The attempt-specific file becomes visible only through this conditional write.
     const result = await Short.updateOne({ ...scope, status: 'rendering', attemptToken: token },
-      { $set: { status: 'ready', renderPath: destination }, $unset: { renderError: 1 } });
+      { $set: { status: 'ready', renderPercent: 100, renderPath: destination }, $unset: { renderError: 1 } });
     if (!result.matchedCount) throw new Error('Render ownership changed');
   } catch (error) {
     // An ambiguous ready write may actually have committed. Never unlink that file.

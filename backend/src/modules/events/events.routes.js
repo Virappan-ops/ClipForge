@@ -3,6 +3,9 @@ import { requireAuth } from '../../middleware/requireAuth.js';
 import { listIngestProgress } from '../../services/ingestProgressView.js';
 import { consumeEventTicket, issueEventTicket } from './events.tickets.js';
 
+import { renderStatus } from '../edits/edits.render.js';
+import { HttpError } from '../../utils/httpError.js';
+
 export const eventsRouter = Router();
 
 eventsRouter.post('/ticket', requireAuth, async (request, response) => {
@@ -14,6 +17,10 @@ eventsRouter.post('/ticket', requireAuth, async (request, response) => {
 eventsRouter.get('/', async (request, response) => {
   response.set('Cache-Control', 'no-store');
   const userId = await consumeEventTicket(request.query.ticket);
+  const { editId } = request.query;
+  if (editId !== undefined && (typeof editId !== 'string' || !/^[a-f0-9]{24}$/.test(editId))) {
+    throw new HttpError(400, 'INVALID_INPUT', 'Invalid edit ID');
+  }
   response.set({ 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
   response.flushHeaders();
   let closed = false;
@@ -22,8 +29,8 @@ eventsRouter.get('/', async (request, response) => {
     if (closed || polling) return;
     polling = true;
     try {
-      const jobs = await listIngestProgress(userId, 50);
-      if (!closed) response.write(`event: jobs\ndata: ${JSON.stringify(jobs)}\n\n`);
+      const data = editId ? await renderStatus(userId, editId) : await listIngestProgress(userId, 50);
+      if (!closed) response.write(`event: ${editId ? 'render' : 'jobs'}\ndata: ${JSON.stringify(data)}\n\n`);
     } catch {
       if (!closed) response.write('event: unavailable\ndata: {}\n\n');
       response.end();

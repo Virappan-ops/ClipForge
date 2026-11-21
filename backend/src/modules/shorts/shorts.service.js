@@ -42,12 +42,13 @@ export async function createShort(userId, moment, layout) {
       end: row.sourceEnd, layout: row.layout }, await sourceDurationForEdit(video, row.sourceEnd)),
   });
   const linked = await Short.findOneAndUpdate({ userId, _id: row._id, editId: null },
-    { $set: { editId: edit._id } }, { returnDocument: 'after' });
+    { $set: { editId: edit._id, editRevision: edit.version } }, { returnDocument: 'after' });
   return linked ?? Short.findOne({ userId, _id: row._id });
 }
 
 export async function transition(userId, id, action, delivery) {
-  const scope = { userId, _id: id, editId: { $type: 'objectId' }, delivery, editSave: { $exists: false } };
+  const scope = { userId, _id: id, editId: { $type: 'objectId' }, delivery,
+    editSave: { $exists: false }, exportStartToken: { $exists: false } };
   let filter, update;
   if (action === 'reject') {
     filter = { ...scope, status: { $in: ['draft','approved'] } };

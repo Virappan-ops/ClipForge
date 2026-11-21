@@ -111,19 +111,23 @@ export function wantsShortcut(target) {
 
 // Conservative display hint for canonical input; ownership and export eligibility are server decisions.
 export function needsRenderWarning(edl) {
-  const items = edl.tracks.flatMap(track => track.items.map(item => ({ item, type: track.type })));
-  if (items.length !== 1 || items[0].type !== 'video' || edl.assets.length !== 1) return true;
-  const { item } = items[0];
-  const asset = edl.assets[0];
+  const video = edl.tracks.filter(track => track.items.length);
+  if (video.length !== 1 || video[0].type !== 'video' || edl.assets.length !== 1) return true;
+  const clips = [...video[0].items].sort((a,b) => a.start - b.start);
+  const [w,h] = edl.resolution;
+  const edge = Math.min(w,h);
+  const preset = layouts[edl.layout.preset];
   const exp = edl.export;
-  return asset.kind !== 'video' || asset.id !== item.assetId || edl.captions !== null ||
-    edl.resolution[0] !== 1080 || edl.resolution[1] !== 1920 || edl.fps !== 30 ||
-    exp.width !== 1080 || exp.height !== 1920 || exp.fps !== 30 || exp.format !== 'mp4' || exp.bitrate !== null ||
-    !Object.hasOwn(layouts, edl.layout.preset) ||
-    JSON.stringify(edl.layout.regions) !== JSON.stringify(layouts[edl.layout.preset]) ||
-    item.start !== 0 || item.duration !== edl.duration || (item.speed ?? 1) !== 1 ||
-    Boolean(item.reverse || item.fadeIn || item.fadeOut) || (item.volume ?? 1) !== 1 ||
-    (item.transition?.type ?? 'none') !== 'none' || Object.values(item.keyframes ?? {}).some(frames => frames.length) ||
+  if (clips.length > 32 || ![720,1080].includes(edge) || (w !== h && Math.max(w,h)*9 !== edge*16) ||
+      ![24,30].includes(edl.fps) || exp.width !== w || exp.height !== h || exp.fps !== edl.fps ||
+      exp.format !== 'mp4' || exp.bitrate !== null || edl.captions !== null || !preset ||
+      edl.assets[0].kind !== 'video' || JSON.stringify(edl.layout.regions) !==
+      JSON.stringify(preset.map(region => ({ ...region, dstRect: [0,0,w,h] })))) return true;
+  return clips.some((item,i) => item.assetId !== edl.assets[0].id ||
+    (i > 0 && clips[i-1].start + clips[i-1].duration > item.start + epsilon) ||
+    (item.speed ?? 1) !== 1 || Boolean(item.reverse || item.fadeIn || item.fadeOut) ||
+    (item.volume ?? 1) !== 1 || (item.transition?.type ?? 'none') !== 'none' ||
+    Object.values(item.keyframes ?? {}).some(frames => frames.length) ||
     Boolean(item.transform && (item.transform.x !== 0 || item.transform.y !== 0 || item.transform.rotation !== 0 ||
-      item.transform.scale !== 1 || item.transform.opacity !== 1 || String(item.transform.crop) !== '0,0,1,1'));
+      item.transform.scale !== 1 || item.transform.opacity !== 1 || String(item.transform.crop) !== '0,0,1,1')));
 }

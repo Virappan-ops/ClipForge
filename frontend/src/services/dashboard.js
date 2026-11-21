@@ -22,8 +22,9 @@ export function eventTicket(token) {
   return getJson('/api/events/ticket', token, { method: 'POST' });
 }
 
-export function eventStream(ticket) {
+export function eventStream(ticket, editId) {
   const url = new URL('/api/events', baseUrl);
   url.searchParams.set('ticket', ticket);
+  if (editId) url.searchParams.set('editId', editId);
   return new EventSource(url);
 }

@@ -60,6 +60,130 @@ async function approved() {
   return { auth, video, id: short.id, job: { data: { shortId: short.id, userId: owner.id, attempt: 1, delivery: 1 } } };
 }
 
+async function exportFixture() {
+  const { auth, foreign, url } = await fixture();
+  const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);
+  const endpoint = '/api/edits/' + short.editId;
+  const initial = (await request(app).get(endpoint).set(auth)).body;
+  const start = (revision = 1, headers = auth) => request(app).post(endpoint+'/render')
+    .set(headers).set('If-Match', '"'+revision+'"');
+  const put = () => request(app).put(endpoint).set(auth).set('If-Match','"1"').send({ edl: initial.edl });
+  return { short, endpoint, auth, foreign, start, put, scope: { userId: owner.id, _id: short.id } };
+}
+
+test('an interrupted export claim fences saves, approval and concurrent starts until offline recovery', async t => {
+  const { start, put, short, endpoint, auth, scope } = await exportFixture();
+  const read = t.mock.method(Edit, 'findOne', () => { throw new Error('simulated interruption after claim'); });
+  await start().expect(500);
+  read.mock.restore();
+  const held = await Short.findOne(scope).lean();
+  assert.ok(held.exportStartToken);
+  await put().expect(409);
+  await request(app).post('/api/shorts/'+short.id+'/approve').set(auth).send({delivery:0}).expect(409);
+  assert.equal((await start().expect(409)).body.error.code, 'EXPORT_START_IN_PROGRESS');
+  assert.equal((await request(app).get(endpoint).set(auth)).body.version, 1);
+  const current = await Short.findOne(scope).lean();
+  assert.equal(current.exportStartToken, held.exportStartToken);
+  assert.equal(current.delivery, 0);
+});
+
+test('an active save fences export until the same release write mirrors the committed revision', async t => {
+  const { start, put, scope } = await exportFixture();
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const write = Edit.findOneAndUpdate.bind(Edit);
+  t.mock.method(Edit, 'findOneAndUpdate', (...args) => ({ lean: async () => {
+    entered.resolve();
+    await resume.promise;
+    return write(...args).lean();
+  } }));
+  const saving = put().expect(200).then(r => r.body);
+  await entered.promise;
+  try {
+    assert.equal((await start().expect(409)).body.error.code, 'EDIT_SAVE_PENDING');
+    assert.equal((await Short.findOne(scope)).exportStartToken, undefined);
+  } finally { resume.resolve(); }
+  assert.equal((await saving).editRevision, 2);
+  assert.equal((await start().expect(409)).body.error.code, 'REVISION_CHANGED');
+  await start(2).expect(202);
+});
+
+test('a live export holds the saved revision through finalization and prevents a concurrent save', async t => {
+  const { start, put, scope } = await exportFixture();
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const read = Moment.exists.bind(Moment);
+  t.mock.method(Moment, 'exists', async filter => {
+    entered.resolve();
+    await resume.promise;
+    return read(filter);
+  });
+  const starting = start().expect(202).then(r => r.body);
+  await entered.promise;
+  try {
+    assert.equal((await put().expect(409)).body.error.code,'EXPORT_START_IN_PROGRESS');
+    assert.equal((await start().expect(409)).body.error.code,'EXPORT_START_IN_PROGRESS');
+    const row = await Short.findOne(scope);
+    assert.equal(row.editSave,undefined);
+    assert.equal((await Edit.findOne({userId:owner.id,_id:row.editId})).version,1);
+  } finally { resume.resolve(); }
+  assert.equal((await starting).delivery,1);
+});
+
+test('loss of the final write acknowledgement replays one delivery and one effective queue job', async t => {
+  const { start, short } = await exportFixture();
+  const write = Short.findOneAndUpdate.bind(Short);
+  const mock = t.mock.method(Short,'findOneAndUpdate',(...args) => ({ lean: async () => {
+    const result = await write(...args).lean();
+    if (args[1].$inc?.delivery) throw new Error('simulated lost acknowledgement after finalization');
+    return result;
+  } }));
+  await start().expect(500);
+  mock.mock.restore();
+  const jobs = new Set();
+  const queue = {
+    getJobState: async id => jobs.has(id) ? 'waiting' : 'unknown',
+    add: async (_name,_data,options) => {
+      assert.equal(jobs.has(options.jobId),false);
+      jobs.add(options.jobId);
+    },
+  };
+  await dispatchRenders(queue);
+  assert.equal((await start().expect(202)).body.delivery,1);
+  await dispatchRenders(queue);
+  assert.deepEqual([...jobs].filter(id => id.includes(short.id)),['render-'+short.id+'-v1-1-1']);
+});
+
+test('accepted revision survives concurrent starts and leftover token with one delivery', async () => {
+  const { start, scope, foreign, endpoint } = await exportFixture();
+  await start(1,foreign).expect(404);
+  await request(app).get(endpoint+'/render-status').set(foreign).expect(404);
+  const results = await Promise.all([start(), start()]);
+  assert.ok(results.some(r => r.status === 202));
+  assert.ok(results.every(r => [202,409].includes(r.status)));
+  const token = randomUUID();
+  await Short.updateOne(scope, { exportStartToken: token });
+  const before = await Short.findOne(scope).lean();
+  assert.equal((await start().expect(202)).body.delivery, 1);
+  assert.deepEqual(await Short.findOne(scope).lean(), before);
+  await start(2).expect(409);
+});
+
+test('legacy draft needs a fresh save and displaced progress cannot overwrite a newer delivery or ready state', async () => {
+  const { start, put, scope } = await exportFixture();
+  await Short.updateOne(scope, { $unset: { editRevision: 1 } });
+  assert.equal((await start().expect(409)).body.error.code, 'SAVE_REQUIRED');
+  await put().expect(200);
+  await start(2).expect(202);
+  const { recordRenderProgress } = await import('../src/jobs/renderWorker.js');
+  const old = { ...scope, delivery: 1, attempt: 1 };
+  const token = randomUUID();
+  await Short.updateOne(scope, { delivery: 2, attempt: 1, status:'rendering', attemptToken:token });
+  assert.equal((await recordRenderProgress(old,token,90)).matchedCount,0);
+  assert.equal((await recordRenderProgress({...old,delivery:2},randomUUID(),90)).matchedCount,0);
+  await Short.updateOne(scope,{ status:'ready', renderPercent:100 });
+  assert.equal((await recordRenderProgress({...old,delivery:2},token,110)).matchedCount,0);
+  assert.equal((await Short.findOne(scope)).renderPercent,100);
+});
+
 test('draft Edit API checks owner, linked assets and revision, and serializes concurrent PUTs', async () => {
   const { auth, foreign, url } = await fixture();
   const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);

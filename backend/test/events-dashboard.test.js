@@ -26,18 +26,21 @@ function ticketKey(ticket) {
   return `sse-ticket:${createHash('sha256').update(ticket).digest('hex')}`;
 }
 
-async function firstEvent(ticket) {
+async function firstEvent(ticket, editId, eventName = 'jobs') {
   const server = app.listen(0);
   const controller = new AbortController();
   try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/events?ticket=${ticket}`,
+    const url = new URL('/api/events', 'http://127.0.0.1:'+server.address().port);
+    url.searchParams.set('ticket', ticket);
+    if (editId) url.searchParams.set('editId', editId);
+    const response = await fetch(url,
       { signal: controller.signal });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('cache-control'), /no-store/);
     const reader = response.body.getReader();
     const { value } = await reader.read();
     const body = new TextDecoder().decode(value);
-    assert.match(body, /event: jobs/);
+    assert.ok(body.startsWith('event: '+eventName+'\n'));
     return JSON.parse(body.split('data: ')[1].split('\n')[0]);
   } finally {
     controller.abort();
@@ -152,6 +155,26 @@ test('authoritative outbox reconciles missing and stale Job progress', async (t)
       assert.deepEqual(activityB.body.activity, []);
       assert.deepEqual(await firstEvent(ticketB.body.ticket), []);
     });
+  } finally {
+    if (mongoose.connection.name === databaseName) await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  }
+});
+
+test('render SSE exposes progress only for the ticket owner and requested Edit', async () => {
+  await mongoose.connect(process.env.MONGO_URI);
+  try {
+    const { Short } = await import('../src/models/shorts.js');
+    const [a,b] = await User.create(['a','b'].map(name => ({ name, email:name+'@render.test', passwordHash:'test' })));
+    const editId = new mongoose.Types.ObjectId();
+    await Short.create({ userId:a._id, editId, videoId:new mongoose.Types.ObjectId(), status:'rendering',
+      renderRevision:4, delivery:1, attempt:1, renderPercent:42 });
+    async function ticket(user) {
+      return (await request(app).post('/api/events/ticket').set(auth(await signAccessToken(user.id))).expect(200)).body.ticket;
+    }
+    const row = await firstEvent(await ticket(a),editId,'render');
+    assert.deepEqual([row.editId,row.renderRevision,row.percent],[String(editId),4,42]);
+    assert.deepEqual(await firstEvent(await ticket(b),editId,'unavailable'),{});
   } finally {
     if (mongoose.connection.name === databaseName) await mongoose.connection.dropDatabase();
     await mongoose.disconnect();

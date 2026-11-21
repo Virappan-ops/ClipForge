@@ -3,14 +3,14 @@ import { equalDocument } from '../store/editor.js';
 import { editApi } from '../services/edits.js';
 
 export function loadRevision(store, row) {
-  store.setState({ edl: row.edl, saved: row.edl, revision: row.version, shortStatus: row.shortStatus,
+  store.setState({ edl: row.edl, saved: row.edl, revision: row.version, editRevision: row.editRevision, shortStatus: row.shortStatus,
     dirty: false, saveStatus: 'idle', conflict: null, past: [], future: [], selectedId: null, playhead: 0, playing: false });
 }
 
 export function startAutosave(store, api, delay = 1500) {
   let timer, closed = false, busy = false, uncertain = null;
   function acknowledge(row) {
-    store.setState(s => ({ saved: row.edl, revision: row.version, shortStatus: row.shortStatus,
+    store.setState(s => ({ saved: row.edl, revision: row.version, editRevision: row.editRevision, shortStatus: row.shortStatus,
       dirty: !equalDocument(s.edl, row.edl), saveStatus: 'idle', conflict: null }));
   }
   async function save() {
@@ -50,7 +50,7 @@ export function startAutosave(store, api, delay = 1500) {
     if (!closed && !busy && (s.dirty || uncertain) && s.saveStatus === 'idle' && s.shortStatus === 'draft') timer = setTimeout(save, delay);
   }
   const unsubscribe = store.subscribe((s, prev) => {
-    if (s.edl !== prev.edl || s.saveStatus !== prev.saveStatus) schedule();
+    if (s.edl !== prev.edl || s.dirty !== prev.dirty || s.saveStatus !== prev.saveStatus) schedule();
   });
   schedule();
   return () => { closed = true; clearTimeout(timer); unsubscribe(); };

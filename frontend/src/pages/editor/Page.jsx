@@ -6,6 +6,7 @@ import { loadRevision, useEditorAutosave } from '../../hooks/useEditorAutosave.j
 import Preview, { togglePlay } from '../../components/editor/Preview.jsx';
 import { wantsShortcut } from '../../components/editor/timeline.js';
 import Timeline from '../../components/editor/Timeline.jsx';
+import ExportDialog from '../../components/editor/ExportDialog.jsx';
 import { createEditorStore } from '../../store/editor.js';
 import layouts from '../../../../backend/src/modules/shorts/layouts.json';
 
@@ -88,6 +89,7 @@ function Session({ id }) {
       {!locked && <button onClick={() => store.setState({ saved: ui.conflict.edl, revision: ui.conflict.version,
         dirty: true, conflict: null, saveStatus: 'idle' })}>Overwrite server changes</button>}
     </section>}
+    {id && <ExportDialog id={id} token={token} store={store} ui={ui} />}
     <Preview store={store} ui={ui} token={token} />
     <button disabled={locked || !ui.past.length} onClick={() => ui.history('undo')}>Undo</button>
     <button disabled={locked || !ui.future.length} onClick={() => ui.history('redo')}>Redo</button>

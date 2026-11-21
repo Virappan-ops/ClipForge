@@ -157,6 +157,14 @@ export function renderClip(edl) {
 
 export function checkApprovedEdit(edit, row, video, momentExists) {
   requireEdl(edit && momentExists, 'ownership', 'missing owned Edit or Moment');
+  if (row.renderRevision != null) {
+    requireEdl(edit.version === row.renderRevision, 'revision', 'saved export revision changed');
+    const edl = validateEdl(edit.edl);
+    const { asset } = renderTimeline(edl);
+    requireEdl(edl.id === String(row.momentId) && asset.path === 'video:'+video._id,
+      'source', 'Edit does not match the owned Short source');
+    return;
+  }
   const old = legacyEdit(edit.edl);
   if (old) {
     requireEdl(old.videoId === String(video._id) && old.momentId === String(row.momentId) &&

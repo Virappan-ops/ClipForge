@@ -2,11 +2,11 @@ const baseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:4000';
 const maxProxyBytes = 128 * 1024 * 1024;
 const proxyTooLarge = 'Proxy too large for in-browser playback';
 
-async function readProxy(response, signal) {
+export async function readLimitedBlob(response, signal, tooLarge = proxyTooLarge) {
   const length = response.headers.get('Content-Length');
   if (length !== null && /^\d+$/.test(length) && Number(length) > maxProxyBytes) {
     void response.body?.cancel().catch(() => {});
-    throw new Error(proxyTooLarge);
+    throw new Error(tooLarge);
   }
   const type = response.headers.get('Content-Type') || '';
   const reader = response.body?.getReader();
@@ -20,7 +20,7 @@ async function readProxy(response, signal) {
         signal?.throwIfAborted();
         if (done) break;
         bytes += value.byteLength;
-        if (bytes > maxProxyBytes) throw new Error(proxyTooLarge);
+        if (bytes > maxProxyBytes) throw new Error(tooLarge);
         chunks.push(value);
       }
     }
@@ -45,7 +45,7 @@ export function createAiStudioApi({ fetchImpl = fetch, origin = baseUrl } = {}) 
       const payload = await response.json().catch(() => null);
       throw new Error(payload?.error?.message || `Request failed (${response.status})`);
     }
-    return blob ? readProxy(response, signal) : response.json();
+    return blob ? readLimitedBlob(response, signal) : response.json();
   }
   return {
     video: (id, token, signal) => request(video(id), token, { signal }),

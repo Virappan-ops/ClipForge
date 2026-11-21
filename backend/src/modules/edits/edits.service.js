@@ -25,12 +25,13 @@ async function finish(userId, short) {
   const current = written ?? await Edit.findOne(scope).lean();
   if (!current || current.version <= version) throw missing();
   await Short.updateOne({ userId, _id: short._id, editId: short.editId, 'editSave.token': token },
-    { $unset: { editSave: 1 } });
+    { $set: { editRevision: current.version }, $unset: { editSave: 1 } });
   return current;
 }
 
 function envelope(edit, short, edl = edit.edl) {
-  return { id: edit._id, shortId: short._id, shortStatus: short.status, version: edit.version, edl };
+  return { id: edit._id, shortId: short._id, shortStatus: short.status, version: edit.version,
+    editRevision: short.editRevision ?? null, edl };
 }
 
 export async function getOwnedEdit(userId, id) {
@@ -70,9 +71,15 @@ export async function saveOwnedEdit(userId, id, version, input) {
   }
   const token = randomUUID();
   const short = await Short.findOneAndUpdate({ userId, _id: current.shortId, editId: id, status: 'draft',
-    editSave: { $exists: false } }, { $set: { editSave: { token, version, edl } } }, { returnDocument: 'after' }).lean();
-  if (!short) throw changed();
+    editSave: { $exists: false }, exportStartToken: { $exists: false } },
+  { $set: { editSave: { token, version, edl } } }, { returnDocument: 'after' }).lean();
+  if (!short) {
+    if (await Short.exists({ userId, _id: current.shortId, editId: id, exportStartToken: { $exists: true } })) {
+      throw new HttpError(409, 'EXPORT_START_IN_PROGRESS', 'Export start is unresolved');
+    }
+    throw changed();
+  }
   const result = await finish(userId, short);
   if (result.lastSaveToken !== token) throw changed();
-  return envelope(result, short);
+  return envelope(result, { ...short, editRevision: result.version });
 }
