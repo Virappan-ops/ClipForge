@@ -83,6 +83,80 @@ const workerJob=(post,delivery=1)=>({data:{userId:owner.id,postId:post.id,delive
 const postRow=post=>Post.findOne({userId:owner.id,_id:post.id}).select('+sessionEnc');
 const remote={id:'private0001',snippet:{channelId},status:{privacyStatus:'private',uploadStatus:'processed'}};
 
+test('planner schedules an owned private upload once and dispatches only when due, including after downtime',async()=>{
+  const uploadAt=new Date(Date.now()+3600000).toISOString();
+  const input={...payload(await ready()),uploadAt};
+  await start(input,foreign).expect(409);
+  await start({...input,visibility:'public'}).expect(400);
+  await start({...input,uploadAt:new Date(0).toISOString()}).expect(400);
+  const results=await Promise.all([start(input).expect(202),start(input).expect(202)]);
+  const post=results[0].body.post;
+  assert.equal(post.id,results[1].body.post.id);
+  assert.equal(post.uploadAt,uploadAt);
+  assert.equal(post.scheduledAt,undefined);
+  const conflict=await start({...input,uploadAt:new Date(+new Date(uploadAt)+60000).toISOString()}).expect(409);
+  assert.equal(conflict.body.error.details.uploadAt,uploadAt);
+  const immediate=payload(await ready());
+  await start(immediate).expect(202);
+  assert.equal((await start({...immediate,uploadAt}).expect(409)).body.error.details.uploadAt,null);
+  const range=new URLSearchParams({from:new Date().toISOString(),to:new Date(+new Date(uploadAt)+3600000).toISOString()});
+  const calendar=headers=>requestApi().get('/api/social/posts?'+range).set(headers).expect(200);
+  assert.ok((await calendar(auth)).body.posts.some(row=>row.id===post.id));
+  assert.deepEqual((await calendar(foreign)).body.posts,[]);
+  let inserts=0;
+  const youtube=createYouTube(async (_url,options)=>{
+    if (options.method==='POST') {
+      inserts++;
+      assert.equal(JSON.parse(options.body).status.privacyStatus,'private');
+      return new Response(null,{headers:{Location:session}});
+    }
+    return Response.json(remote,{status:201});
+  });
+  const jobs=[];
+  const queue={add:async (_name,data)=>jobs.push(data)};
+  const before=()=>new Date(+new Date(uploadAt)-1);
+  await dispatchPublish(queue,before);
+  assert.ok(!jobs.some(row=>row.postId===post.id));
+  await processPublish(workerJob(post),{youtube,now:before});
+  assert.equal((await postRow(post)).attempts,0);
+  const after=()=>new Date(+new Date(uploadAt)+3600000);
+  await dispatchPublish(queue,after);
+  const delivery=jobs.find(row=>row.postId===post.id);
+  assert.ok(delivery);
+  await Promise.all([processPublish({data:delivery},{youtube,now:after}),processPublish({data:delivery},{youtube,now:after})]);
+  const completed=await postRow(post);
+  assert.equal(inserts,1);
+  assert.equal(completed.status,'private_review');
+  assert.equal(completed.visibility,'private');
+  assert.equal(await Post.countDocuments({userId:owner.id,shortId:input.shortId}),1);
+  // A separate T17 confirmation can still schedule release after private review.
+  const publishAt=new Date(+after()+3600000).toISOString();
+  await requestApi().post('/api/social/posts/'+post.id+'/visibility').set(auth)
+    .send({action:'schedule',publishAt,confirm:true,checklist}).expect(202);
+  await processPublish(workerJob(post,2),{now:after,youtube:{
+    getStatus:async()=>remote,updateVisibility:async()=>({...remote,status:{privacyStatus:'private',publishAt}}),
+  }});
+  assert.equal((await postRow(post)).status,'scheduled');
+});
+
+test('delayed private upload refuses altered public intent and rechecks source permission at execution',async()=>{
+  const uploadAt=new Date(Date.now()+3600000).toISOString();
+  const now=()=>new Date(uploadAt);
+  const youtube=createYouTube(async()=>{assert.fail('No provider request may run');});
+  for (const mutation of [{visibility:'public'},{action:'public',remoteId:remote.id},null]) {
+    const {body:{post}}=await start({...payload(await ready()),uploadAt}).expect(202);
+    const scope={userId:owner.id,videoId:video.id};
+    if (mutation) await Post.updateOne({userId:owner.id,_id:post.id},mutation);
+    else await PermissionRecord.updateOne(scope,{type:'none'});
+    try {
+      await processPublish(workerJob(post),{youtube,now});
+      const failed=await postRow(post);
+      assert.equal(failed.status,'failed');
+      assert.equal(failed.error,mutation ? 'PRIVATE_UPLOAD_INTENT_REQUIRED' : 'SOURCE_PERMISSION_REQUIRED');
+    } finally { if (!mutation) await PermissionRecord.updateOne(scope,{type:'licensed'}); }
+  }
+});
+
 test('OAuth callback rejects denial and replay, connect and disconnect revoke locally first against mocked Google', async t => {
   const calls=[];
   const native=globalThis.fetch;

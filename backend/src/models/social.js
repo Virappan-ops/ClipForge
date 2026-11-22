@@ -26,6 +26,8 @@ const postSchema = ownedSchema({
   hashtags: [String],
   visibility: String,
   scheduledAt: Date,
+  uploadAt: Date,
+  visibilityDelivery: Number,
   status: { type: String, enum: ['draft','queued','uploading','private_review','scheduled','publishing',
     'published','failed','needs_review'], default:'draft' },
   channelId: String,

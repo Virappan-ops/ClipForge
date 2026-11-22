@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { env } from '../../config/env.js';
 import { requireAuth } from '../../middleware/requireAuth.js';
@@ -55,7 +56,19 @@ export async function listPosts(userId) {
   const rows = await Post.find({userId,platform:'youtube'}).sort({updatedAt:-1}).limit(50).lean();
   return rows.map(publicPost);
 }
-socialRouter.get('/posts',async (req,res) => res.json({posts:await listPosts(req.user._id)}));
+const postRange = z.strictObject({
+  from:z.iso.datetime(),to:z.iso.datetime(),page:z.coerce.number().int().min(0).max(1000).default(0),
+});
+socialRouter.get('/posts',async (req,res) => {
+  if (!Object.keys(req.query).length) return res.json({posts:await listPosts(req.user._id)});
+  const {from,to,page} = parse(postRange,req.query);
+  const range = {$gte:new Date(from),$lt:new Date(to)};
+  const span = +range.$lt - +range.$gte;
+  if (span<=0 || span>43*86400000) throw new HttpError(400,'INVALID_INPUT','Choose a calendar range up to 43 days');
+  const rows = await Post.find({userId:req.user._id,platform:'youtube',
+    $or:[{uploadAt:range},{scheduledAt:range}]}).sort({updatedAt:-1,_id:-1}).skip(page*50).limit(51).lean();
+  res.json({posts:rows.slice(0,50).map(publicPost),hasMore:rows.length>50});
+});
 socialRouter.get('/shorts/:id/preflight',async (req,res) => {
   const {attribution} = await sourceForPublish(req.user._id,req.params.id);
   res.json({attribution});

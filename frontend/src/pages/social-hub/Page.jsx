@@ -10,7 +10,7 @@ export default function SocialHubPage() {
   const [params] = useSearchParams();
   const connection = params.get('connection');
   return <main className="mx-auto grid max-w-5xl gap-4 px-6 py-10">
-    <h1>Social Hub</h1><Link to="/shorts">Shorts Manager</Link>
+    <h1>Social Hub</h1><Link to="/shorts">Shorts Manager</Link> <Link to="/planner">Content Planner</Link>
     {connection && <p role="status">{connection==='connected' ? 'YouTube channel connected.' :
       connection==='denied' ? 'YouTube connection was declined.' : 'YouTube connection failed or expired.'}</p>}
     {error && <p role="alert">{error}</p>}
@@ -100,7 +100,8 @@ function Hub({token,selected}) {
     <section><h2>Publishing activity</h2>
       {hub.posts.map(post => <article key={post.id} className="rounded border p-4">
         <h3>{post.title}</h3><p>{post.status.replaceAll('_',' ')} · {post.progress}%</p>
-        {post.scheduledAt && <time dateTime={post.scheduledAt}>{new Date(post.scheduledAt).toLocaleString()}</time>}
+        {post.uploadAt && <p>Private upload time: <time dateTime={post.uploadAt}>{new Date(post.uploadAt).toLocaleString()}</time></p>}
+        {post.scheduledAt && <p>Public release time: <time dateTime={post.scheduledAt}>{new Date(post.scheduledAt).toLocaleString()}</time></p>}
         {post.error && <p role="alert">{post.error.replaceAll('_',' ')}</p>}
         {post.remoteId && <a href={'https://studio.youtube.com/video/'+encodeURIComponent(post.remoteId)+'/edit'}
           target="_blank" rel="noreferrer">Review in YouTube Studio</a>}

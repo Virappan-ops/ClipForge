@@ -14,9 +14,13 @@ const claimMs = 90000;
 const chunkSize = 4*1024*1024;
 const maxAttempts = 3;
 const recoverableUploadErrors = new Set(['YOUTUBE_QUOTA','RECONNECT_REQUIRED','TOKEN_REFRESH_FAILED','YOUTUBE_TEMPORARY']);
+const dueBy = now => ({$and:[
+  {$or:[{uploadAt:null},{uploadAt:{$lte:now}}]},
+  {$or:[{nextAttemptAt:{$exists:false}},{nextAttemptAt:{$lte:now}}]},
+]});
 const publicError = error => ['REMOTE_OUTCOME_UNKNOWN','RECONNECT_REQUIRED','TOKEN_REFRESH_FAILED','YOUTUBE_TEMPORARY',
   'YOUTUBE_QUOTA','YOUTUBE_REJECTED','SOURCE_PERMISSION_REQUIRED','ATTRIBUTION_REQUIRED','SCHEDULE_TOO_SOON',
-  'NOT_FOUND','DELETE_IN_PROGRESS','CREDENTIAL_UNAVAILABLE'].includes(error.code) ? error.code : 'PUBLISH_FAILED';
+  'NOT_FOUND','DELETE_IN_PROGRESS','CREDENTIAL_UNAVAILABLE','PRIVATE_UPLOAD_INTENT_REQUIRED'].includes(error.code) ? error.code : 'PUBLISH_FAILED';
 
 async function upload(post,youtube,token,guard,checkpoint,source,signal) {
   const crypto = tokenCrypto();
@@ -79,14 +83,14 @@ async function changeVisibility(post,youtube,token,guard,signal) {
   return when ? 'scheduled' : 'published';
 }
 
-export async function processPublish(job,{youtube=createYouTube(),signal}={}) {
+export async function processPublish(job,{youtube=createYouTube(),signal,now=()=>new Date()}={}) {
   const {userId,postId,delivery} = job.data;
   if (![postId,userId].every(mongoose.isObjectIdOrHexString) || !Number.isSafeInteger(delivery) || delivery<1) {
     throw new Error('Invalid publish delivery');
   }
   const key = {userId,_id:postId,delivery};
   const claim = randomUUID();
-  const due = {$or:[{nextAttemptAt:{$exists:false}},{nextAttemptAt:{$lte:new Date()}}]};
+  const due = dueBy(now());
   const post = await Post.findOneAndUpdate({...key,...due,status:'queued',attempts:{$lt:maxAttempts}},{
     $set:{claim,claimUntil:new Date(Date.now()+claimMs),status:'uploading'},$inc:{attempts:1},
   },{returnDocument:'after'}).select('+sessionEnc');
@@ -110,6 +114,10 @@ export async function processPublish(job,{youtube=createYouTube(),signal}={}) {
     return source;
   }
   try {
+    if (post.uploadAt && (post.visibility!=='private' || (post.action==='upload' ? post.remoteId :
+      !['public','schedule'].includes(post.action) || !post.remoteId || post.visibilityDelivery!==post.delivery))) {
+      throw Object.assign(new Error('Delayed uploads require private upload intent'),{code:'PRIVATE_UPLOAD_INTENT_REQUIRED'});
+    }
     account = await connectedAccount(userId,post.socialAccountId);
     if (account.externalId!==post.channelId) throw reconnect();
     const token = await accessToken(account,youtube);
@@ -128,7 +136,7 @@ export async function processPublish(job,{youtube=createYouTube(),signal}={}) {
     const retry = !uncertain && post.attempts<maxAttempts &&
       (code==='TOKEN_REFRESH_FAILED' || (code==='YOUTUBE_TEMPORARY' && post.action==='upload'));
     const status = uncertain ? 'needs_review' : retry ? 'queued' :
-      post.remoteId && post.action!=='upload' ? 'private_review' : 'failed';
+      code!=='PRIVATE_UPLOAD_INTENT_REQUIRED' && post.remoteId && post.action!=='upload' ? 'private_review' : 'failed';
     // Record positive retry eligibility only for a known failure on the still-owned private attempt.
     const uploadRetry = status==='failed' && post.action==='upload' && post.visibility==='private' &&
       !post.remoteId && recoverableUploadErrors.has(code) && (post.sessionEnc || post.offset===0)
@@ -142,7 +150,7 @@ export async function processPublish(job,{youtube=createYouTube(),signal}={}) {
   }
 }
 
-export async function dispatchPublish(queue) {
+export async function dispatchPublish(queue,now=()=>new Date()) {
   for await (const {_id:userId} of User.find().select('_id').lean().cursor()) {
     // Never transfer an expired remote-write claim to another worker.
     for await (const post of Post.find({userId,status:{$in:['uploading','publishing']},claimUntil:{$lte:new Date()}})
@@ -152,9 +160,7 @@ export async function dispatchPublish(queue) {
         $unset:{claim:1,claimUntil:1}});
       if (changed.matchedCount) await audit(userId,'youtube.needs_review',post._id,{error:'STALE_CLAIM'});
     }
-    for await (const post of Post.find({userId,status:'queued',$or:[
-      {nextAttemptAt:{$exists:false}},{nextAttemptAt:{$lte:new Date()}},
-    ]}).select('_id delivery attempts').lean().cursor()) {
+    for await (const post of Post.find({userId,status:'queued',...dueBy(now())}).select('_id delivery attempts').lean().cursor()) {
       await queue.add('publish',{userId:String(userId),postId:String(post._id),delivery:post.delivery},{
         jobId:['publish',post._id,post.delivery,post.attempts].join('-'),removeOnComplete:true,removeOnFail:true,
       });

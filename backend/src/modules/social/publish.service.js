@@ -22,6 +22,7 @@ export const metadataInput = z.strictObject({
   hashtags:z.array(z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u)).max(10),
 });
 export const uploadInput = metadataInput.extend({
+  uploadAt:z.iso.datetime({offset:true}).optional(),
   shortId:objectId, accountId:objectId, checklist:confirmations,
   madeForKids:z.boolean(), synthetic:z.boolean(), paidPromotion:z.boolean(),
 });
@@ -43,8 +44,8 @@ function canRetryUpload(post) {
 }
 
 export function publicPost(post) {
-  const { id,_id,shortId,socialAccountId,status,title,visibility,scheduledAt,remoteId,error,offset,renderIdentity } = post;
-  return {id:id ?? _id,shortId,accountId:socialAccountId,status,title,visibility,scheduledAt,remoteId,error,
+  const { id,_id,shortId,socialAccountId,status,title,visibility,scheduledAt,uploadAt,attribution,remoteId,error,offset,renderIdentity } = post;
+  return {id:id ?? _id,shortId,accountId:socialAccountId,status,title,visibility,scheduledAt,uploadAt,attribution,remoteId,error,
     canRetry:canRetryUpload(post),
     canReconcile:['needs_review','scheduled'].includes(status),progress:renderIdentity?.size ?
       Math.min(100,Math.floor(100*(offset ?? 0)/renderIdentity.size)) : 0};
@@ -165,12 +166,22 @@ export async function queuePrivate(userId,input) {
   const {short,attribution,file} = source;
   const key = {userId,idempotencyKey:String(short._id)+'-youtube-'+account.externalId};
   const prior = await Post.findOne(key);
+  const uploadAt = input.uploadAt ? new Date(input.uploadAt) : null;
+  const assertSlot = post => {
+    if (+(post.uploadAt ?? 0)!==+(uploadAt ?? 0)) {
+      throw new HttpError(409,'UPLOAD_SLOT_CONFLICT',post.uploadAt
+        ? 'Private upload already set for '+post.uploadAt.toISOString() : 'An immediate upload already exists',
+      {uploadAt:post.uploadAt ?? null});
+    }
+  };
+  if (prior) assertSlot(prior);
   if (prior && prior.status!=='draft') return prior;
+  if (input.uploadAt) futureDate(input.uploadAt);
   const description = withAttribution(input.description,attribution);
   const renderIdentity = {...fileIdentity(await stat(file)),delivery:short.delivery,attemptToken:short.attemptToken};
   const draft = { ...key,shortId:short._id,platform:'youtube',socialAccountId:account._id,channelId:account.externalId,
     title:input.title,description,hashtags:input.hashtags,status:'draft',visibility:'private',action:'upload',delivery:1,
-    renderIdentity,attribution,checklist:input.checklist,madeForKids:input.madeForKids,
+    renderIdentity,attribution,uploadAt,checklist:input.checklist,madeForKids:input.madeForKids,
     synthetic:input.synthetic,paidPromotion:input.paidPromotion,offset:0 };
   let post = prior;
   if (!post) {
@@ -180,12 +191,13 @@ export async function queuePrivate(userId,input) {
       post = await Post.findOne(key);
     }
   }
+  assertSlot(post);
   if (post.status!=='draft') return post;
   if (post.attribution!==attribution || post.renderIdentity.delivery!==renderIdentity.delivery ||
       post.renderIdentity.attemptToken!==renderIdentity.attemptToken) {
     throw new HttpError(409,'DRAFT_CHANGED','The source or attribution changed since this post was prepared');
   }
-  await audit(userId,'youtube.private_confirmed',post._id,{shortId:short.id,channelId:account.externalId});
+  await audit(userId,'youtube.private_confirmed',post._id,{shortId:short.id,channelId:account.externalId,uploadAt});
   const queued = await Post.findOneAndUpdate({...key,status:'draft'},{$set:{status:'queued'}},{returnDocument:'after'});
   return queued ?? Post.findOne(key);
 }
@@ -228,7 +240,8 @@ export async function queueVisibility(userId,id,input) {
   const scheduledAt = input.action==='schedule' ? futureDate(input.publishAt) : null;
   await audit(userId,'youtube.'+input.action+'_confirmed',id,{scheduledAt,remoteId:row.remoteId});
   const post = await Post.findOneAndUpdate({...key,status:'private_review',delivery:row.delivery},
-    {$set:{status:'queued',action:input.action,scheduledAt,attempts:0},$inc:{delivery:1},$unset:{error:1,nextAttemptAt:1}},
+    {$set:{status:'queued',action:input.action,scheduledAt,attempts:0,
+      ...(row.uploadAt && {visibilityDelivery:row.delivery+1})},$inc:{delivery:1},$unset:{error:1,nextAttemptAt:1}},
     {returnDocument:'after'});
   if (!post) throw new HttpError(409,'POST_CHANGED','Refresh the post status');
   return post;

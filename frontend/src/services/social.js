@@ -1,6 +1,12 @@
 import { readLimitedBlob } from './aiStudio.js';
 
 const base = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:4000';
+export function postTimes(post) {
+  return [
+    {label:'Private upload time', time:post.uploadAt},
+    {label:'Public release time', time:post.scheduledAt},
+  ].filter(({time}) => time);
+}
 export const checks = {rights:'I have permission to publish this source.',
   channel:'I verified the destination channel.',metadata:'I reviewed the title, description and required attribution.',
   audience:'I reviewed the audience setting.',disclosures:'I reviewed paid promotion and synthetic-content disclosures.'};
@@ -21,6 +27,7 @@ export function socialApi(token,signal,fetchImpl=fetch) {
   const get = suffix => request('/social'+suffix);
   return {
     accounts:() => get('/accounts'),posts:() => get('/posts'),
+    calendar:(from,to,page=0) => get('/posts?'+new URLSearchParams({from,to,page})),
     shorts:() => request('/shorts'),
     preflight:id => get('/shorts/'+encodeURIComponent(id)+'/preflight'),
     connect:() => request('/social/connect/youtube',{method:'POST'}),
