@@ -19,7 +19,7 @@ process.env.JWT_ACCESS_SECRET = randomBytes(32).toString('hex');
 process.env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex');
 const { app } = await import('../src/app.js');
 const { User } = await import('../src/models/user.js');
-const { Video, PermissionRecord, VideoDeletionJournal } = await import('../src/models/media.js');
+const { Video, PermissionRecord, VideoDeletionJournal, IngestOutbox } = await import('../src/models/media.js');
 const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
 const { mediaRoot, quarantineRoot, createUpload, assertStoredPath,
   assertQuarantinePath, quarantinePath } = await import('../src/modules/videos/videos.storage.js');
@@ -374,6 +374,90 @@ test('upload journal update failure retains the Video row and its file for offli
     assert.equal(journal.stage, 'prepared');
     assert.ok((await stat(video.filePath)).size > 0);
     await rm(video.filePath, { force: true });
+  });
+});
+
+test('upload rollback removes the durably inserted outbox and leaves unrelated outboxes intact', async (t) => {
+  await withUser(async ({ user, token }) => {
+    const before = await readdir(mediaRoot);
+    const create = IngestOutbox.create.bind(IngestOutbox);
+    let uploaded;
+    let unrelated;
+    t.mock.method(IngestOutbox, 'create', async (fields) => {
+      uploaded = await create(fields);
+      unrelated = await create([
+        { ...fields, userId: new mongoose.Types.ObjectId() },
+        { ...fields, videoId: new mongoose.Types.ObjectId() },
+      ]);
+      throw new Error('Injected failure after durable outbox insertion');
+    });
+
+    assert.equal((await sendUpload(app, token)).status, 500);
+    const scope = { userId: user._id, videoId: uploaded.videoId };
+    assert.equal(await Video.exists({ userId: scope.userId, _id: scope.videoId }), null);
+    assert.equal(await PermissionRecord.exists(scope), null);
+    assert.equal(await IngestOutbox.exists(scope), null);
+    assert.equal(await VideoDeletionJournal.exists(scope), null);
+    await assertNoNewFiles(before);
+    for (const { _id, userId, videoId } of unrelated) {
+      assert.ok(await IngestOutbox.exists({ _id, userId, videoId }));
+    }
+  });
+});
+
+for (const [label, deleteOutbox] of [
+  ['fails', async () => { throw new Error('Injected outbox cleanup failure'); }],
+  ['reports success without removing the row', async () => ({ acknowledged: true, deletedCount: 1 })],
+]) {
+  test(`upload rollback preserves the file and journal when outbox cleanup ${label}`, async (t) => {
+    await withUser(async ({ user, token }) => {
+      const create = IngestOutbox.create.bind(IngestOutbox);
+      let uploaded;
+      t.mock.method(IngestOutbox, 'create', async (fields) => {
+        uploaded = await create(fields);
+        throw new Error('Injected failure after durable outbox insertion');
+      });
+      t.mock.method(IngestOutbox, 'deleteMany', deleteOutbox);
+
+      assert.equal((await sendUpload(app, token)).status, 500);
+      assert.equal(IngestOutbox.deleteMany.mock.callCount(), 1);
+      const scope = { userId: user._id, videoId: uploaded.videoId };
+      const journal = await VideoDeletionJournal.findOne({ ...scope, operationType: 'upload_rollback' });
+      assert.equal(journal.stage, 'upload_rollback');
+      try {
+        assert.ok(await IngestOutbox.exists(scope));
+        assert.ok((await stat(journal.filePaths[0])).size > 0);
+      } finally {
+        await rm(journal.filePaths[0], { force: true });
+      }
+    });
+  });
+}
+
+test('ambiguous upload journal removal preserves the accepted video, permission, outbox and file', async (t) => {
+  await withUser(async ({ user, token }) => {
+    const deleteJournal = VideoDeletionJournal.deleteOne.bind(VideoDeletionJournal);
+    let scope;
+    t.mock.method(VideoDeletionJournal, 'deleteOne', async (filter) => {
+      const result = await deleteJournal(filter);
+      assert.equal(result.deletedCount, 1);
+      scope = { userId: user._id, videoId: filter.videoId };
+      throw new Error('Injected failure after journal removal committed');
+    });
+    const deleteOutbox = t.mock.method(IngestOutbox, 'deleteMany');
+
+    assert.equal((await sendUpload(app, token)).status, 500);
+    const video = await Video.findOne({ userId: scope.userId, _id: scope.videoId });
+    assert.ok(video);
+    try {
+      assert.equal(deleteOutbox.mock.callCount(), 0);
+      assert.ok(await PermissionRecord.exists({ ...scope, _id: video.permissionId }));
+      assert.ok(await IngestOutbox.exists(scope));
+      assert.ok((await stat(video.filePath)).size > 0);
+      assert.equal(await VideoDeletionJournal.exists(scope), null);
+    } finally {
+      await rm(video.filePath, { force: true });
+    }
   });
 });
 

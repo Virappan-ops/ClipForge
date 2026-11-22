@@ -5,7 +5,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireOwned } from '../../middleware/requireOwned.js';
-import { Video, PermissionRecord, VideoDeletionJournal } from '../../models/media.js';
+import { Video, PermissionRecord, VideoDeletionJournal, IngestOutbox } from '../../models/media.js';
 import { AuditLog } from '../../models/operations.js';
 import { HttpError } from '../../utils/httpError.js';
 import { upload, probeVideo, removeStoredFile, removeQuarantinedFile,
@@ -130,6 +130,11 @@ videoRouter.post('/', (request, response, next) => {
       if (await Video.exists({ _id: journal.videoId, userId }) ||
           await PermissionRecord.exists({ userId, videoId: journal.videoId })) {
         throw new Error('Upload database rollback was not confirmed', { cause: error });
+      }
+      const outboxScope = { userId, videoId: journal.videoId };
+      await IngestOutbox.deleteMany(outboxScope);
+      if (await IngestOutbox.exists(outboxScope)) {
+        throw new Error('Upload ingest outbox rollback was not confirmed', { cause: error });
       }
       await removeStoredFile(request.file.path);
       await VideoDeletionJournal.deleteOne(key);
