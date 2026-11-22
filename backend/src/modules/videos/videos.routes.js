@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireOwned } from '../../middleware/requireOwned.js';
 import { Video, PermissionRecord, VideoDeletionJournal } from '../../models/media.js';
+import { AuditLog } from '../../models/operations.js';
 import { HttpError } from '../../utils/httpError.js';
 import { upload, probeVideo, removeStoredFile, removeQuarantinedFile,
   releaseActiveUpload } from './videos.storage.js';
@@ -154,6 +155,8 @@ videoRouter.post('/:id/permission', requireOwned(Video), async (request, respons
   if (video.status === 'deleting') {
     throw new HttpError(409, 'DELETE_IN_PROGRESS', 'Video deletion is in progress');
   }
+  await AuditLog.create({userId:request.user._id,entity:'video',entityId:video._id,
+    action:'permission.change_requested',meta:{type:input.type}});
   const permission = await PermissionRecord.findOneAndUpdate(
     { videoId: video._id, userId: request.user._id },
     { ...input, userId: request.user._id, videoId: video._id,

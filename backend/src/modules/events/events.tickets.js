@@ -10,7 +10,7 @@ function unavailable() {
   return new HttpError(503, 'EVENTS_UNAVAILABLE', 'Events are temporarily unavailable');
 }
 
-async function redis() {
+export async function ticketRedis() {
   if (client?.isReady) return client;
   if (!connecting) {
     const candidate = createClient({ url: env.redisUrl, disableOfflineQueue: true,
@@ -34,7 +34,7 @@ function key(ticket) {
 export async function issueEventTicket(userId) {
   const ticket = randomBytes(32).toString('base64url');
   try {
-    const result = await (await redis()).set(key(ticket), String(userId), { EX: 60, NX: true });
+    const result = await (await ticketRedis()).set(key(ticket), String(userId), { EX: 60, NX: true });
     if (result !== 'OK') throw unavailable();
     return ticket;
   } catch { throw unavailable(); }
@@ -45,7 +45,7 @@ export async function consumeEventTicket(ticket) {
     throw new HttpError(401, 'INVALID_EVENT_TICKET', 'Invalid or expired event ticket');
   }
   let userId;
-  try { userId = await (await redis()).getDel(key(ticket)); }
+  try { userId = await (await ticketRedis()).getDel(key(ticket)); }
   catch { throw unavailable(); }
   if (!userId) throw new HttpError(401, 'INVALID_EVENT_TICKET', 'Invalid or expired event ticket');
   return userId;

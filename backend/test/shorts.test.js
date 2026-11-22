@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { before, after } from 'node:test';
+import { promisify } from 'node:util';
 import mongoose from 'mongoose';
 import request from 'supertest';
 
@@ -13,7 +15,8 @@ process.env.JWT_ACCESS_SECRET = randomUUID();
 process.env.JWT_REFRESH_SECRET = randomUUID();
 const { app } = await import('../src/app.js');
 const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
-const { AnalysisRun, Transcript, Video, Moment } = await import('../src/models/media.js');
+const { AnalysisRun, SignalSet, Transcript, Video, Moment } = await import('../src/models/media.js');
+const { mediaRoot } = await import('../src/modules/videos/videos.storage.js');
 const { User } = await import('../src/models/user.js');
 const { BrandKit } = await import('../src/models/brand.js');
 const { Short, Edit } = await import('../src/models/shorts.js');
@@ -54,6 +57,91 @@ async function fixture(state = 'confirmed') {
   const url = '/api/moments/' + moment.id + '/shorts';
   return { auth, foreign, url, moment, video };
 }
+
+test('Create Short validates proxy-tail bounds and links one consistent draft and Edit', async t => {
+  const execute = promisify(execFile);
+  async function sample(name, fps, frames) {
+    const file = path.join(directory, name);
+    await execute('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=size=16x16:rate=${fps}`,
+      '-frames:v', String(frames), '-c:v', 'libx264', '-threads', '1', file], { timeout: 15000 });
+    return file;
+  }
+  const original = await sample('boundary-original.mp4', 50, 754);
+  const proxy = await sample('boundary-proxy.mp4', 30, 454);
+  await mkdir(mediaRoot, { recursive: true });
+  const originalDuration = 15.08;
+  const proxyEnd = 15.133333;
+  const hash = 'a'.repeat(64);
+
+  async function boundaryFixture(testContext, {
+    start = 0, end = proxyEnd, words = [], verified = true, storedDuration = originalDuration,
+  } = {}) {
+    const { auth, video, moment, url } = await fixture();
+    const filePath = path.join(mediaRoot, randomUUID() + '.mp4');
+    const proxyPath = path.join(mediaRoot, `${video.id}-${hash.slice(0, 16)}-proxy.mp4`);
+    testContext.after(async () => {
+      await Promise.all([filePath, proxyPath].map(file => rm(file, { force: true })));
+    });
+    await Promise.all([copyFile(original, filePath), copyFile(proxy, proxyPath)]);
+    const scope = { userId: owner.id, videoId: video.id };
+    await Video.updateOne({ userId: scope.userId, _id: scope.videoId }, {
+      filePath, proxyPath, 'meta.duration': storedDuration, ingest: { source: { sha256: hash }, proxyHash: hash },
+    });
+    const run = await AnalysisRun.create({ ...scope, params: { source: {
+      hash: verified ? hash : 'b'.repeat(64), proxy: 'uploads/' + path.basename(proxyPath),
+    } } });
+    await Promise.all([
+      Moment.updateOne({ ...scope, _id: moment.id }, { start, end, analysisRunId: run._id }),
+      SignalSet.create({ ...scope, analysisRunId: run._id, artifact: { duration: 454 / 30 } }),
+      Transcript.create({ ...scope, analysisRunId: run._id, chunkIndex: 0, words }),
+    ]);
+    return { scope, condition: { ...scope, momentId: moment.id }, moment,
+      create: () => request(app).post(url).set(auth).send({}) };
+  }
+
+  for (const repair of [false, true]) {
+    await t.test(repair ? 'repairs the same unlinked draft' : 'accepts a 53.333 ms proxy-tail overrun', async sub => {
+      const { scope, condition, moment, create } = await boundaryFixture(sub, repair ? {} : { storedDuration: 16 });
+      const draft = repair && await Short.create({ ...condition, status: 'draft', layout: 'gameplay_full',
+        delivery: 0, attempt: 0, sourceStart: 0, sourceEnd: proxyEnd, duration: proxyEnd });
+      const responses = await Promise.all([create().expect(201), create().expect(201)]);
+      const row = await Short.findOne(condition).lean();
+      if (repair) assert.equal(String(row._id), draft.id);
+      const edits = await Edit.find({ userId: scope.userId, shortId: row._id }).lean();
+      assert.equal(await Short.countDocuments(condition), 1);
+      assert.equal(edits.length, 1);
+      assert.equal(String(row.editId), String(edits[0]._id));
+      const clip = edits[0].edl.tracks[0].items[0];
+      assert.deepEqual([row.sourceStart, row.sourceEnd, row.duration], [0, originalDuration, originalDuration]);
+      assert.deepEqual([clip.in, clip.out, clip.duration, edits[0].edl.duration, edits[0].edl.assets[0].duration],
+        [0, originalDuration, originalDuration, originalDuration, originalDuration]);
+      for (const response of responses) {
+        assert.equal(response.body.short.id, String(row._id));
+        assert.equal(response.body.short.editId, String(row.editId));
+      }
+      const retry = await create().expect(201);
+      assert.deepEqual(retry.body, responses[0].body);
+      assert.equal((await Moment.findOne({ ...scope, _id: moment.id })).end, proxyEnd);
+    });
+  }
+
+  for (const [name, options] of [
+    ['materially out-of-range end', { end: 15.5 }],
+    ['reversed interval', { start: 16 }],
+    ['word crosses the adjusted endpoint', { words: [{ w: 'word', s: 15.07, e: 15.1 }] }],
+    ['adjusted duration below 15 seconds', { start: 0.1 }],
+    ['proxy identity cannot be verified', { verified: false }],
+  ]) {
+    await t.test(`${name} returns INVALID_RANGE without writes`, async sub => {
+      const { condition, scope, create } = await boundaryFixture(sub, options);
+      const count = await Edit.countDocuments({ userId: scope.userId });
+      assert.equal((await create().expect(409)).body.error.code, 'INVALID_RANGE');
+      assert.equal(await Short.countDocuments(condition), 0);
+      assert.equal(await Edit.countDocuments({ userId: scope.userId }), count);
+    });
+  }
+});
+
 async function approved() {
   const { auth, url, video } = await fixture();
   const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);

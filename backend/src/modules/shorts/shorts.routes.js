@@ -5,7 +5,7 @@ import { requireOwned } from '../../middleware/requireOwned.js';
 import { Moment } from '../../models/media.js';
 import { Short } from '../../models/shorts.js';
 import { HttpError } from '../../utils/httpError.js';
-import { attemptPath, checkOutput } from './shorts.media.js';
+import { readyShortPath } from './shorts.media.js';
 import { createShort, publicShort, transition } from './shorts.service.js';
 
 export const shortsRouter = Router();
@@ -33,13 +33,8 @@ for (const action of ['approve','reject','retry']) {
 shortsRouter.get('/shorts/:id/file', owned, async (req, res) => {
   const short = res.locals.resource;
   const missing = new HttpError(404, 'NOT_FOUND', 'Rendered Short unavailable');
-  if (short.status !== 'ready' || !short.attemptToken) throw missing;
   let file;
-  try {
-    file = await attemptPath(short, short.attemptToken);
-    if (file !== short.renderPath) throw missing;
-    await checkOutput(file);
-  } catch { throw missing; }
+  try { file = await readyShortPath(short); } catch { throw missing; }
   res.set('Cache-Control','private, no-store').type('video/mp4').sendFile(file);
 });
 

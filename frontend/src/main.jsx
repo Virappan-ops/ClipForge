@@ -12,6 +12,7 @@ const AiStudioPage = lazy(() => import('./pages/ai-studio/Page.jsx'));
 const ShortsPage = lazy(() => import('./pages/shorts/Page.jsx'));
 const EditorPage = lazy(() => import('./pages/editor/Page.jsx'));
 const BrandStudioPage = lazy(() => import('./pages/brand-studio/Page.jsx'));
+const SocialHubPage = lazy(() => import('./pages/social-hub/Page.jsx'));
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -23,6 +24,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/videos" element={<VideoLibraryPage />} />
           <Route path="/editor/:id?" element={<Suspense fallback={<p>Loading editor…</p>}><EditorPage /></Suspense>} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/social-hub" element={<Suspense fallback={<p>Loading Social Hub…</p>}><SocialHubPage /></Suspense>} />
           <Route path="/brand-studio" element={<Suspense fallback={<p>Loading Brand Studio…</p>}><BrandStudioPage /></Suspense>} />
           <Route path="/shorts" element={<Suspense fallback={<p>Loading Shorts…</p>}><ShortsPage /></Suspense>} />
           <Route path="/ai-studio/:videoId?" element={

@@ -1,6 +1,7 @@
 import { startIngestWorker } from './ingestWorker.js';
 import { startAnalysisWorker } from './analysisWorker.js';
 import { startRenderWorker } from './renderWorker.js';
+import { startPublishWorker } from './publishWorker.js';
 
 let shuttingDown = false;
 let closeIngest;
@@ -35,6 +36,8 @@ try {
   closeIngest = await startIngestWorker();
   launch(startAnalysisWorker);
   launch(startRenderWorker);
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI &&
+      process.env.TOKEN_ENC_KEY) launch(startPublishWorker);
 } catch (error) { console.error('Ingest worker startup failed:', error); process.exitCode = 1; }
 process.on('SIGINT', () => { void shutdown(); });
 process.on('SIGTERM', () => { void shutdown(); });

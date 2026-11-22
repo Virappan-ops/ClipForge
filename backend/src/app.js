@@ -11,6 +11,7 @@ import { analysisRouter } from './modules/analysis/analysis.routes.js';
 import { shortsRouter } from './modules/shorts/shorts.routes.js';
 import { editsRouter } from './modules/edits/edits.routes.js';
 import { brandRouter } from './modules/brand/brand.routes.js';
+import { socialRouter } from './modules/social/social.routes.js';
 import { getHealth } from './services/dependencies.js';
 
 export const app = express();
@@ -50,6 +51,7 @@ app.use('/api', analysisRouter);
 app.use('/api', shortsRouter);
 app.use('/api/edits', editsRouter);
 app.use('/api/brand', brandRouter);
+app.use('/api/social', socialRouter);
 app.use((request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });

@@ -42,6 +42,14 @@ export async function attemptPath(short, token, { create = false, root = renderR
   return path.join(directory, token + '.mp4');
 }
 
+export async function readyShortPath(short) {
+  if (short.status !== 'ready' || !short.attemptToken) throw new Error('Rendered Short unavailable');
+  const file = await attemptPath(short,short.attemptToken);
+  if (file !== short.renderPath) throw new Error('Rendered Short unavailable');
+  await checkOutput(file);
+  return file;
+}
+
 export async function checkOutput(file) {
   await canonical(file);
   const info = await lstat(file);
@@ -98,11 +106,22 @@ async function probe(file, signal, execute) {
   return JSON.parse(await execute('ffprobe', ['-v','error',...inputOptions,'-show_streams','-show_format','-of','json',file], signal));
 }
 
-export async function sourceDurationForEdit(video, end) {
+export async function sourceDurationForEdit(video, end, { probeOriginal = false } = {}) {
   const duration = video.meta?.duration;
-  if (Number.isFinite(duration) && duration >= end) return duration;
+  if (!probeOriginal && Number.isFinite(duration) && duration >= end) return duration;
   const metadata = await probe(await originalPath(video), undefined, run);
   return Number(metadata.format?.duration);
+}
+
+export async function proxyDurationForEdit(video, sourceHash) {
+  if (!/^[a-f0-9]{64}$/.test(sourceHash ?? '') || video.ingest?.source?.sha256 !== sourceHash ||
+      video.ingest?.proxyHash !== sourceHash) return null;
+  const proxy = path.resolve(mediaRoot, `${video._id}-${sourceHash.slice(0, 16)}-proxy.mp4`);
+  if (video.proxyPath !== proxy || video.filePath === proxy) return null;
+  try { await checkOutput(proxy); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  const metadata = await probe(proxy, undefined, run);
+  return Number(metadata.streams?.find(stream => stream.codec_type === 'video')?.duration);
 }
 
 function layoutGraph(input, edl, output, suffix = '') {

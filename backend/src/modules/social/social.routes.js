@@ -1,0 +1,116 @@
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { env } from '../../config/env.js';
+import { requireAuth } from '../../middleware/requireAuth.js';
+import { Post, SocialAccount } from '../../models/social.js';
+import { HttpError } from '../../utils/httpError.js';
+import { beginOAuth, consumeOAuth, cookieName, cookieOptions } from './youtube.oauth.js';
+import { tokenCrypto } from './tokenCrypto.js';
+import { accessToken, audit, changeInput, connectAccount, connectedAccount, disconnectAccount, missing, ownerKey,
+  publicPost, queuePrivate, queueVisibility, retryPrivateUpload, sourceForPublish, uploadInput } from './publish.service.js';
+import { createYouTube, unknown } from './youtube.publisher.js';
+import { exportPart, packageFiles, packageInput } from './exportPackage.js';
+
+export const socialRouter = Router();
+const limiter = rateLimit({windowMs:60000,limit:90,standardHeaders:'draft-8',legacyHeaders:false});
+function parse(schema,body) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) throw new HttpError(400,'INVALID_INPUT','Check the Social Hub form and confirmations');
+  return parsed.data;
+}
+function idParam(_req,_res,next,id) {
+  return next(/^[a-f0-9]{24}$/.test(id) ? undefined : missing());
+}
+socialRouter.param('id',idParam);
+socialRouter.use((_req,res,next) => { res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer');next(); });
+socialRouter.get('/callback/youtube',limiter,async (req,res) => {
+  const target = new URL('/social-hub',env.frontendOrigin);
+  res.clearCookie(cookieName,cookieOptions);
+  try {
+    const state = await consumeOAuth(req.query.state,req.cookies[cookieName]);
+    if (req.query.error || typeof req.query.code!=='string' || req.query.code.length>2048) {
+      target.searchParams.set('connection','denied');
+    } else {
+      await connectAccount(state.userId,{code:req.query.code,verifier:state.verifier});
+      target.searchParams.set('connection','connected');
+    }
+  } catch { target.searchParams.set('connection','failed'); }
+  res.redirect(303,target.href);
+});
+socialRouter.use(requireAuth,limiter);
+socialRouter.post('/connect/youtube',async (req,res) => {
+  tokenCrypto();
+  const {url,browser} = await beginOAuth(req.user._id);
+  res.cookie(cookieName,browser,{...cookieOptions,maxAge:300000}).json({url});
+});
+socialRouter.get('/accounts',async (req,res) => {
+  const rows = await SocialAccount.find({userId:req.user._id,platform:'youtube'})
+    .select('displayName externalId status').sort({updatedAt:-1}).limit(50);
+  res.json({accounts:rows.map(({id,displayName,externalId,status}) => ({id,displayName,externalId,status}))});
+});
+socialRouter.delete('/accounts/:id',async (req,res) => {
+  res.json(await disconnectAccount(req.user._id,req.params.id));
+});
+export async function listPosts(userId) {
+  const rows = await Post.find({userId,platform:'youtube'}).sort({updatedAt:-1}).limit(50).lean();
+  return rows.map(publicPost);
+}
+socialRouter.get('/posts',async (req,res) => res.json({posts:await listPosts(req.user._id)}));
+socialRouter.get('/shorts/:id/preflight',async (req,res) => {
+  const {attribution} = await sourceForPublish(req.user._id,req.params.id);
+  res.json({attribution});
+});
+socialRouter.post('/posts',async (req,res) => {
+  const post = await queuePrivate(req.user._id,parse(uploadInput,req.body));
+  res.status(202).json({post:publicPost(post)});
+});
+socialRouter.post('/posts/:id/retry',async (req,res) => {
+  const post = await retryPrivateUpload(req.user._id,req.params.id);
+  res.status(202).json({post:publicPost(post)});
+});
+socialRouter.post('/posts/:id/visibility',async (req,res) => {
+  const post = await queueVisibility(req.user._id,req.params.id,parse(changeInput,req.body));
+  res.status(202).json({post:publicPost(post)});
+});
+
+socialRouter.post('/posts/:id/reconcile',async (req,res) => {
+  const userId = req.user._id;
+  const key = {...ownerKey(userId,req.params.id),status:{$in:['needs_review','scheduled']}};
+  const row = await Post.findOne(key).select('+sessionEnc');
+  if (!row) throw missing();
+  const youtube = createYouTube();
+  const account = await connectedAccount(userId,row.socialAccountId);
+  if (account.externalId!==row.channelId) throw unknown();
+  const token = await accessToken(account,youtube);
+  let id = row.remoteId;
+  if (!id && row.sessionEnc) {
+    const url = tokenCrypto().open(row.sessionEnc,userId,row.id,'upload-session');
+    const backed = await youtube.probe(url,token,row.renderIdentity.size);
+    id = backed.video?.id;
+  }
+  if (!id) throw unknown();
+  const video = await youtube.getStatus(id,token);
+  if (video.snippet?.channelId!==row.channelId) throw unknown();
+  const {privacyStatus,publishAt} = video.status ?? {};
+  if (!['private','public'].includes(privacyStatus)) throw unknown();
+  const status = privacyStatus==='public' ? 'published' : publishAt ? 'scheduled' : 'private_review';
+  const updated = await Post.findOneAndUpdate({...key,status:row.status,delivery:row.delivery},
+    {$set:{status,remoteId:id,visibility:privacyStatus,scheduledAt:publishAt ?? null,offset:row.renderIdentity.size},
+      $unset:{sessionEnc:1,sessionStarting:1,error:1}},{returnDocument:'after'});
+  if (!updated) throw missing();
+  await audit(userId,'youtube.reconciled',row.id,{status,remoteId:id});
+  res.json({post:publicPost(updated)});
+});
+
+const packaging = new Set();
+socialRouter.post('/shorts/:id/package/:part',async (req,res) => {
+  const {part,id} = req.params;
+  if (!['manifest',...packageFiles].includes(part)) throw missing();
+  const input = parse(packageInput,req.body);
+  if (part!=='thumbnail.png') return exportPart(req.user._id,id,part,input,res);
+  const owner = String(req.user._id);
+  if (packaging.size>=2 || packaging.has(owner)) throw new HttpError(429,'PACKAGE_BUSY','Wait for thumbnail generation');
+  packaging.add(owner);
+  try { return await exportPart(req.user._id,id,part,input,res); }
+  finally { packaging.delete(owner); }
+});

@@ -7,11 +7,14 @@ const socialAccountSchema = ownedSchema({
   externalId: String,
   displayName: String,
   scopes: [String],
-  accessTokenEnc: String,
-  refreshTokenEnc: String,
+  accessTokenEnc: { type:String, select:false },
+  refreshTokenEnc: { type:String, select:false },
+  credentialVersion: Number,
   expiresAt: Date,
   status: String,
 });
+socialAccountSchema.index({userId:1,platform:1,externalId:1},
+  {unique:true,partialFilterExpression:{externalId:{$type:'string'}}});
 export const SocialAccount = mongoose.model('SocialAccount', socialAccountSchema);
 
 const postSchema = ownedSchema({
@@ -23,12 +26,32 @@ const postSchema = ownedSchema({
   hashtags: [String],
   visibility: String,
   scheduledAt: Date,
-  status: { type: String, enum: ['draft', 'scheduled', 'publishing', 'published', 'failed'], default: 'draft' },
+  status: { type: String, enum: ['draft','queued','uploading','private_review','scheduled','publishing',
+    'published','failed','needs_review'], default:'draft' },
+  channelId: String,
+  idempotencyKey: String,
+  delivery: Number,
+  renderIdentity: Schema.Types.Mixed,
+  checklist: Schema.Types.Mixed,
+  attribution: String,
+  madeForKids: Boolean,
+  synthetic: Boolean,
+  paidPromotion: Boolean,
+  action: String,
+  claim: String,
+  claimUntil: Date,
+  nextAttemptAt: Date,
+  sessionEnc: { type:String, select:false },
+  sessionStarting: Boolean,
+  uploadRetry: { type:String, enum:['restart','resume'] },
+  offset: Number,
   remoteId: String,
   remoteUrl: String,
   error: String,
   attempts: { type: Number, default: 0 },
 });
+postSchema.index({userId:1,idempotencyKey:1},{unique:true,partialFilterExpression:{idempotencyKey:{$type:'string'}}});
+postSchema.index({userId:1,status:1,nextAttemptAt:1});
 export const Post = mongoose.model('Post', postSchema);
 
 const metricSchema = ownedSchema({
