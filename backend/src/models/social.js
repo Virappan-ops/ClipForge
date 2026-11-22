@@ -12,6 +12,12 @@ const socialAccountSchema = ownedSchema({
   credentialVersion: Number,
   expiresAt: Date,
   status: String,
+  analyticsEnabled: Boolean,
+  analyticsGeneration: Number,
+  analyticsCheckedAt: Date,
+  analyticsCheckAfter: Date,
+  analyticsPullAfter: Date,
+  analyticsPurgePending: Boolean,
 });
 socialAccountSchema.index({userId:1,platform:1,externalId:1},
   {unique:true,partialFilterExpression:{externalId:{$type:'string'}}});
@@ -27,6 +33,8 @@ const postSchema = ownedSchema({
   visibility: String,
   scheduledAt: Date,
   uploadAt: Date,
+  publishedAt: Date,
+  analytics: Schema.Types.Mixed,
   visibilityDelivery: Number,
   status: { type: String, enum: ['draft','queued','uploading','private_review','scheduled','publishing',
     'published','failed','needs_review'], default:'draft' },
@@ -60,6 +68,16 @@ const metricSchema = ownedSchema({
   postId: { ...objectId, ref: 'Post' },
   source: { type: String, enum: ['actual', 'estimated'], required: true },
   pulledAt: Date,
+  accountId: Schema.Types.ObjectId,
+  channelId: String,
+  remoteId: String,
+  generation: Number,
+  pullKey: String,
+  expiresAt: Date,
+  startDate: String,
+  endDate: String,
+  availableThrough: String,
+  availability: { type:String, enum:['pending','available','unavailable'] },
   views: Number,
   avgViewDuration: Number,
   avgViewPct: Number,
@@ -68,4 +86,7 @@ const metricSchema = ownedSchema({
   likes: Number,
   comments: Number,
 });
+metricSchema.index({userId:1,accountId:1,generation:1,pullKey:1},
+  {unique:true,partialFilterExpression:{pullKey:{$type:'string'}}});
+metricSchema.index({expiresAt:1},{expireAfterSeconds:0});
 export const Metric = mongoose.model('Metric', metricSchema);

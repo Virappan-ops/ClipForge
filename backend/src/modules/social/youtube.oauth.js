@@ -3,6 +3,8 @@ import { HttpError } from '../../utils/httpError.js';
 import { ticketRedis } from '../events/events.tickets.js';
 
 export const scope = 'https://www.googleapis.com/auth/youtube.force-ssl';
+export const analyticsScopes = [scope,'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/yt-analytics.readonly'];
 export const cookieName = 'youtubeConnect';
 export const cookieOptions = { path:'/api/social/callback/youtube',httpOnly:true,
   sameSite:'lax',secure:process.env.NODE_ENV==='production' };
@@ -19,16 +21,21 @@ export function googleConfig() {
   return {client_id,client_secret,redirect_uri};
 }
 
-export async function beginOAuth(userId,{store,config=googleConfig()}={}) {
+export async function beginOAuth(userId,{store,config=googleConfig(),analytics}={}) {
   store ??= await ticketRedis();
   const state = nonce(), browser = nonce(), verifier = nonce();
   const key = 'youtube-oauth:'+hash(state)+':'+hash(browser);
-  const stored = await store.set(key,JSON.stringify({userId:String(userId),verifier}),{EX:300,NX:true});
+  const stored = await store.set(key,JSON.stringify({userId:String(userId),verifier,
+    ...(analytics && {analytics})}),{EX:300,NX:true});
   if (stored !== 'OK') throw oauthError();
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({client_id:config.client_id,redirect_uri:config.redirect_uri,
     response_type:'code',scope,state,code_challenge:hash(verifier),code_challenge_method:'S256',
     access_type:'offline',prompt:'consent'});
+  if (analytics) {
+    url.searchParams.set('scope',analyticsScopes.join(' '));
+    url.searchParams.set('include_granted_scopes','true');
+  }
   return {url:url.href,browser,state};
 }
 

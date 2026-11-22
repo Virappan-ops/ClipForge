@@ -10,7 +10,7 @@ export default function SocialHubPage() {
   const [params] = useSearchParams();
   const connection = params.get('connection');
   return <main className="mx-auto grid max-w-5xl gap-4 px-6 py-10">
-    <h1>Social Hub</h1><Link to="/shorts">Shorts Manager</Link> <Link to="/planner">Content Planner</Link>
+    <h1>Social Hub</h1><Link to="/shorts">Shorts Manager</Link> <Link to="/planner">Content Planner</Link> <Link to="/analytics">Analytics</Link>
     {connection && <p role="status">{connection==='connected' ? 'YouTube channel connected.' :
       connection==='denied' ? 'YouTube connection was declined.' : 'YouTube connection failed or expired.'}</p>}
     {error && <p role="alert">{error}</p>}

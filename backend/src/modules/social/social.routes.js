@@ -8,7 +8,7 @@ import { HttpError } from '../../utils/httpError.js';
 import { beginOAuth, consumeOAuth, cookieName, cookieOptions } from './youtube.oauth.js';
 import { tokenCrypto } from './tokenCrypto.js';
 import { accessToken, audit, changeInput, connectAccount, connectedAccount, disconnectAccount, missing, ownerKey,
-  publicPost, queuePrivate, queueVisibility, retryPrivateUpload, sourceForPublish, uploadInput } from './publish.service.js';
+  publicPost, queuePrivate, queueVisibility, retryPrivateUpload, sourceForPublish, uploadInput, upgradeAnalytics } from './publish.service.js';
 import { createYouTube, unknown } from './youtube.publisher.js';
 import { exportPart, packageFiles, packageInput } from './exportPackage.js';
 
@@ -29,10 +29,15 @@ socialRouter.get('/callback/youtube',limiter,async (req,res) => {
   res.clearCookie(cookieName,cookieOptions);
   try {
     const state = await consumeOAuth(req.query.state,req.cookies[cookieName]);
+    if (state.analytics) {
+      target.pathname = '/analytics';
+      target.searchParams.set('channel',state.analytics.id);
+    }
     if (req.query.error || typeof req.query.code!=='string' || req.query.code.length>2048) {
       target.searchParams.set('connection','denied');
     } else {
-      await connectAccount(state.userId,{code:req.query.code,verifier:state.verifier});
+      const connect = state.analytics ? upgradeAnalytics : connectAccount;
+      await connect(state.userId,{...state,code:req.query.code});
       target.searchParams.set('connection','connected');
     }
   } catch { target.searchParams.set('connection','failed'); }

@@ -10,7 +10,7 @@ import { HttpError } from '../../utils/httpError.js';
 import { readyShortPath } from '../shorts/shorts.media.js';
 import { availableVideo } from '../analysis/analysis.service.js';
 import { tokenCrypto } from './tokenCrypto.js';
-import { scope, revokeToken } from './youtube.oauth.js';
+import { analyticsScopes, scope, revokeToken } from './youtube.oauth.js';
 import { createYouTube } from './youtube.publisher.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/);
@@ -62,6 +62,27 @@ function tokenFields(data,owner,id,crypto) {
     expiresAt:new Date(Date.now()+data.expires_in*1000),
   };
 }
+
+export const hasAnalyticsScopes = scopes => analyticsScopes.every(value => scopes?.includes(value));
+
+export async function upgradeAnalytics(userId,{code,verifier,analytics},youtube=createYouTube()) {
+  const {id,channelId,credentialVersion,analyticsGeneration} = analytics;
+  const key = {...ownerKey(userId,id),externalId:channelId,credentialVersion,status:'connected',platform:'youtube',
+    analyticsGeneration:analyticsGeneration ?? null};
+  if (!await SocialAccount.exists(key)) throw reconnect();
+  const grant = await youtube.connect(code,verifier);
+  const scopes = grant.scope?.split(/\s+/);
+  if (!hasAnalyticsScopes(scopes) || !grant.refresh_token) throw reconnect();
+  if ((await youtube.channel(grant.access_token)).externalId!==channelId) throw reconnect();
+  const renewed = await youtube.refresh(grant.refresh_token);
+  if ((renewed.scope && !hasAnalyticsScopes(renewed.scope.split(/\s+/))) ||
+      (await youtube.channel(renewed.access_token)).externalId!==channelId) throw reconnect();
+  const result = await SocialAccount.updateOne(key,{$set:{
+    ...tokenFields({...renewed,refresh_token:renewed.refresh_token ?? grant.refresh_token},userId,id,tokenCrypto()),
+    scopes,analyticsEnabled:true,analyticsCheckedAt:new Date(),
+  },$inc:{credentialVersion:1}});
+  if (!result.matchedCount) throw reconnect();
+}
 export async function connectAccount(userId,{code,verifier},youtube=createYouTube()) {
   const crypto = tokenCrypto();
   const data = await youtube.connect(code,verifier);
@@ -83,8 +104,9 @@ export async function connectAccount(userId,{code,verifier},youtube=createYouTub
 }
 
 export async function disconnectAccount(userId,id,revoke=revokeToken) {
-  const row = await SocialAccount.findOneAndUpdate(ownerKey(userId,id),{$set:{status:'disconnected'},
-    $unset:{accessTokenEnc:1,refreshTokenEnc:1,expiresAt:1},$inc:{credentialVersion:1}},{returnDocument:'before'})
+  const row = await SocialAccount.findOneAndUpdate(ownerKey(userId,id),{$set:{
+    status:'disconnected',analyticsEnabled:false,analyticsPurgePending:true},
+    $unset:{accessTokenEnc:1,refreshTokenEnc:1,expiresAt:1},$inc:{credentialVersion:1,analyticsGeneration:1}},{returnDocument:'before'})
     .select(accountSecrets);
   if (!row) throw missing();
   let revoked = false;
@@ -104,17 +126,19 @@ export async function connectedAccount(userId,id) {
   return row;
 }
 
-export async function accessToken(account,youtube) {
+export async function accessToken(account,youtube,{analytics=false,force=false}={}) {
   const {userId,id,accessTokenEnc,refreshTokenEnc,expiresAt,credentialVersion} = account;
   const crypto = tokenCrypto();
-  if (accessTokenEnc && Number(expiresAt)>Date.now()+30000) return crypto.open(accessTokenEnc,userId,id,'access');
+  if (!force && accessTokenEnc && Number(expiresAt)>Date.now()+30000) return crypto.open(accessTokenEnc,userId,id,'access');
   if (!refreshTokenEnc) throw reconnect();
   const data = await youtube.refresh(crypto.open(refreshTokenEnc,userId,id,'refresh'));
   if (data.scope && !data.scope.split(' ').includes(scope)) throw reconnect();
+  const scopes = data.scope?.split(/\s+/);
   const result = await SocialAccount.updateOne({...ownerKey(userId,id),status:'connected',credentialVersion},
-    {$set:tokenFields(data,userId,id,crypto),$inc:{credentialVersion:1}});
+    {$set:{...tokenFields(data,userId,id,crypto),...(scopes && {scopes})},$inc:{credentialVersion:1}});
   if (!result.matchedCount) throw reconnect();
   account.credentialVersion++;
+  if (analytics && scopes && !hasAnalyticsScopes(scopes)) throw reconnect();
   return data.access_token;
 }
 
