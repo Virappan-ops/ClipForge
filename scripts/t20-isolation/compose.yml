@@ -1,0 +1,90 @@
+x-runtime: &runtime
+  image: clipforge-t20-runner:2026.10.26-ffmpeg7.1.5-iproute2-amd64
+  platform: linux/amd64
+  pull_policy: never
+  user: "1000:1000"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  pids_limit: 64
+  entrypoint: ["node"]
+
+services:
+  worker:
+    <<: *runtime
+    command: ["/fixture/run-download.mjs", "idle"]
+    dns: ["172.30.252.10"]
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=128m,mode=1777
+      - /stage:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700
+    volumes:
+      - ./run-download.mjs:/fixture/run-download.mjs:ro
+      - ./fixtures.mjs:/fixture/fixtures.mjs:ro
+      - "${T20_FIXTURE_DIR:?}/ca.pem:/fixture/ca.pem:ro"
+    networks:
+      worker:
+        ipv4_address: 172.30.251.10
+        ipv6_address: "fd20:cf:251::10"
+
+  proxy:
+    <<: *runtime
+    command: ["/fixture/proxy.mjs"]
+    dns: ["172.30.252.10"]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv6.conf.all.forwarding: "0"
+      net.ipv6.conf.default.forwarding: "0"
+    volumes:
+      - ./proxy.mjs:/fixture/proxy.mjs:ro
+      - ./fixtures.mjs:/fixture/fixtures.mjs:ro
+    networks:
+      worker:
+        ipv4_address: 172.30.251.2
+        ipv6_address: "fd20:cf:251::2"
+      destinations:
+        ipv4_address: 172.30.252.2
+        ipv6_address: "fd20:cf:252::2"
+
+  destinations:
+    <<: *runtime
+    command: ["/fixture/fixtures.mjs", "destinations"]
+    dns: ["127.0.0.1"]
+    tmpfs:
+      - /stage:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700
+    volumes:
+      - ./fixtures.mjs:/fixture/fixtures.mjs:ro
+      - "${T20_FIXTURE_DIR:?}/tls:/fixture/tls:ro"
+    networks:
+      destinations:
+        ipv4_address: 172.30.252.10
+        ipv6_address: "fd20:cf:252::10"
+        link_local_ips: ["169.254.33.10", "fe80::cf:10"]
+
+networks:
+  worker:
+    driver: bridge
+    internal: true
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config:
+        - subnet: 172.30.251.0/28
+          gateway: 172.30.251.1
+        - subnet: "fd20:cf:251::/64"
+          gateway: "fd20:cf:251::1"
+  destinations:
+    driver: bridge
+    internal: true
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config:
+        - subnet: 172.30.252.0/28
+          gateway: 172.30.252.1
+        - subnet: "fd20:cf:252::/64"
+          gateway: "fd20:cf:252::1"
