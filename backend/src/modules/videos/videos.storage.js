@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import { mkdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
+import { pipeline as pipelineAsync } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
+import { exactVideoBytes } from '../../../../scripts/t20-downloader/protocol.mjs';
 import { HttpError } from '../../utils/httpError.js';
 
 const runFile = promisify(execFile);
@@ -108,11 +110,28 @@ export function createUpload({ maxBytes = configuredLimit, createWriteStream = f
 
 export const upload = createUpload();
 
-export async function probeVideo(filePath, size) {
+export async function saveImportedVideo(source, size, signal) {
+  signal.throwIfAborted();
+  await mkdir(mediaRoot, { recursive: true });
+  const filePath = path.join(mediaRoot, randomUUID() + '.mp4');
+  assertStoredPath(filePath);
+  activeUploads.add(filePath);
+  try {
+    await pipelineAsync(exactVideoBytes(source, size), fs.createWriteStream(filePath, { flags: 'wx' }), { signal });
+    return { path: filePath, size };
+  } catch (error) {
+    releaseActiveUpload(filePath);
+    if (error.code !== 'EEXIST') await removeStoredFile(filePath);
+    throw error;
+  }
+}
+
+export async function probeVideo(filePath, size, { imported = false } = {}) {
   let result;
   try {
     result = await runFile('ffprobe', [
-      '-v', 'error', '-show_format', '-show_streams', '-of', 'json', filePath,
+      '-v', 'error', ...(imported ? ['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0'] : []),
+      '-show_format', '-show_streams', '-of', 'json', filePath,
     ], { timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true });
   } catch {
     throw new HttpError(400, 'INVALID_VIDEO', 'File is not a readable video');

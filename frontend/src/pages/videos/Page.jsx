@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useVideos } from '../../hooks/useVideos.js';
+import { UrlImportForm } from '../../components/UrlImportForm.jsx';
 
 export default function VideoLibraryPage() {
-  const { token, filters, setFilters, videos, signIn, upload, remove } = useVideos();
+  const { token, filters, setFilters, videos, signIn, upload, remove, importConfig, urlImport } = useVideos();
   const [file, setFile] = useState(null);
   const [form, setForm] = useState({ title: '', game: 'gta6', creatorName: '', type: 'self-recorded', evidenceNote: '' });
   const change = (key, value) => setForm((current) => ({ ...current, [key]: value }));
@@ -37,6 +38,7 @@ export default function VideoLibraryPage() {
           {upload.error && <p role="alert">{upload.error.message}</p>}
           {upload.isSuccess && <p role="status">Video uploaded</p>}
         </form>
+        <UrlImportForm config={importConfig} urlImport={urlImport} />
         <section className="mt-10" aria-label="Videos">
           <h2 className="text-xl">Videos</h2>
           <p>Storage used: {((videos.data?.storageBytes || 0) / 1048576).toFixed(1)} MB</p>

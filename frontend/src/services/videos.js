@@ -1,4 +1,4 @@
-const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
+const baseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:4000';
 
 async function api(path, token, options = {}) {
   const response = await fetch(new URL(path, baseUrl), {
@@ -29,6 +29,16 @@ export function uploadVideo(token, fields, file) {
   for (const [key, value] of Object.entries(fields)) if (value) body.append(key, value);
   body.append('video', file);
   return api('/api/videos', token, { method: 'POST', body });
+}
+
+export function urlImportConfig(token, signal) {
+  return api('/api/videos/import/config', token, { signal });
+}
+
+export function importVideo(token, fields) {
+  return api('/api/videos/import', token, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+  });
 }
 
 export function deleteVideo(token, id) {

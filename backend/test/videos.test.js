@@ -22,7 +22,7 @@ const { User } = await import('../src/models/user.js');
 const { Video, PermissionRecord, VideoDeletionJournal, IngestOutbox } = await import('../src/models/media.js');
 const { signAccessToken } = await import('../src/modules/auth/auth.tokens.js');
 const { mediaRoot, quarantineRoot, createUpload, assertStoredPath,
-  assertQuarantinePath, quarantinePath } = await import('../src/modules/videos/videos.storage.js');
+  assertQuarantinePath, quarantinePath, saveImportedVideo } = await import('../src/modules/videos/videos.storage.js');
 const { createVideoRouter } = await import('../src/modules/videos/videos.routes.js');
 const { discoverUnjournaledUploads } = await import('../src/modules/videos/videos.orphans.js');
 const { errorHandler } = await import('../src/middleware/errorHandler.js');
@@ -70,6 +70,65 @@ async function sendUpload(instance, token, video) {
 async function assertNoNewFiles(before) {
   assert.deepEqual((await readdir(mediaRoot)).sort(), before.sort());
 }
+
+test('URL imports require authentication, enabled flag, licensed permission and boolean attestation', async () => {
+  const sourceUrl = 'https://youtu.be/aBcdEf12_3-';
+  const body = { title: 'Licensed fixture', type: 'licensed', sourceUrl, attested: true };
+  let starts = 0;
+  const download = async () => { starts++; throw new Error('Unexpected downloader'); };
+  const disabled = testApp({ importEnabled: () => false, download });
+  await request(disabled).post('/api/videos/import').send(body).expect(401);
+  await withUser(async ({ token }) => {
+    const post = (instance, input) => request(instance).post('/api/videos/import')
+      .set('Authorization', 'Bearer ' + token).send(input);
+    await post(disabled, body).expect(403);
+    const enabled = testApp({ importEnabled: () => true, download });
+    await post(enabled, { ...body, type: 'none' }).expect(400);
+    await post(enabled, { ...body, type: 'commentary_transformative_claim' }).expect(400);
+    await post(enabled, { ...body, attested: 'true' }).expect(400);
+    await post(enabled, body).expect(429);
+    await post(testApp({ importEnabled: () => true, download }), { ...body, sourceUrl: 'https://example.test/' }).expect(400);
+    assert.equal(starts, 0);
+  });
+});
+
+test('licensed URL import uses shared ingest, scopes ownership and rolls back a failed outbox acknowledgment', async () => {
+  await withUser(async ({ user, token }) => {
+    const bytes = await sampleBytes();
+    const body = { title: 'Licensed fixture', type: 'licensed', sourceUrl: 'https://youtu.be/aBcdEf12_3-', attested: true };
+    const canonical = 'https://www.youtube.com/watch?v=aBcdEf12_3-';
+    const importedPaths = [];
+    const instance = testApp({ importEnabled: () => true, async download(url, signal) {
+      assert.equal(url, canonical);
+      const file = await saveImportedVideo([bytes], bytes.length, signal);
+      importedPaths.push(file.path);
+      return file;
+    } });
+    const post = () => request(instance).post('/api/videos/import').set('Authorization', 'Bearer ' + token).send(body);
+    const imported = await post().expect(201);
+    const videoId = imported.body.video._id;
+    try {
+      assert.equal(imported.body.video.sourceType, 'url');
+      assert.equal(imported.body.video.sourceUrl, canonical);
+      assert.equal(imported.body.permission.attestedBy, String(user._id));
+      assert.equal(imported.body.permission.type, 'licensed');
+      assert(await IngestOutbox.exists({ userId: user._id, videoId }));
+      const other = await User.create({ email: randomUUID() + '@example.test', passwordHash: 'hash', name: 'Other owner' });
+      await request(instance).get('/api/videos/' + videoId).set('Authorization', 'Bearer ' + await signAccessToken(other._id)).expect(404);
+      const create = IngestOutbox.create;
+      IngestOutbox.create = async (...args) => { await create.apply(IngestOutbox, args); throw new Error('Lost acknowledgment'); };
+      try { await post().expect(500); }
+      finally { IngestOutbox.create = create; }
+      assert.equal(await IngestOutbox.countDocuments({ userId: user._id }), 1);
+      assert.equal(await Video.countDocuments({ userId: user._id }), 1);
+      assert.equal(await PermissionRecord.countDocuments({ userId: user._id }), 1);
+      assert.equal(await VideoDeletionJournal.countDocuments({ userId: user._id }), 0);
+      assert.equal(importedPaths.length, 2);
+      await assert.rejects(stat(importedPaths[1]), { code: 'ENOENT' });
+    } finally { await request(instance).delete('/api/videos/' + videoId).set('Authorization', 'Bearer ' + token).expect(204); }
+    await assert.rejects(stat(importedPaths[0]), { code: 'ENOENT' });
+  });
+});
 
 async function waitUntil(check, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
@@ -221,6 +280,31 @@ test('orphan discovery excludes a file held only by a recovery journal', async (
       assert.ok(!candidates.some((file) => file.filePath === filePath));
       assert.ok((await stat(filePath)).size > 0);
     } finally { await rm(filePath, { force: true }); }
+  });
+});
+
+test('orphan discovery tolerates a removed entry at either stat and propagates other filesystem errors', async () => {
+  await withUser(async () => {
+    const paths = Array.from({ length: 3 }, () => path.join(mediaRoot, randomUUID() + '.mp4'));
+    const [beforeFirst, beforeSecond, survivor] = paths;
+    let secondReads = 0;
+    try {
+      for (const filePath of paths) await writeFile(filePath, 'orphan fixture');
+      const now = Date.now() + 1000;
+      const result = await discoverUnjournaledUploads({ graceMs: 0, now, async readInfo(filePath) {
+        if (filePath === beforeFirst || (filePath === beforeSecond && ++secondReads === 2)) await rm(filePath);
+        return fs.promises.lstat(filePath);
+      } });
+      assert.equal(secondReads, 2);
+      assert.deepEqual(result.filter((row) => paths.includes(row.filePath)).map((row) => row.filePath), [survivor]);
+      await assert.rejects(discoverUnjournaledUploads({ graceMs: 0, now, async readInfo(filePath) {
+        if (filePath === survivor) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+        return fs.promises.lstat(filePath);
+      } }), { code: 'EACCES' });
+      assert.equal((await stat(survivor)).size, 14);
+    } finally {
+      for (const filePath of paths) await rm(filePath, { force: true });
+    }
   });
 });
 

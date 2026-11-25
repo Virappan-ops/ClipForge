@@ -5,8 +5,17 @@ import { hasAnyJournalReference, hasAnyVideoReference } from './videos.reference
 
 const defaultGraceMs = 24 * 60 * 60 * 1000;
 
+async function statIfPresent(filePath, readInfo) {
+  try {
+    return await readInfo(filePath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
 // Discovery only. An operator must recheck DB and filesystem state offline before any removal.
-export async function discoverUnjournaledUploads({ graceMs = defaultGraceMs, now = Date.now() } = {}) {
+export async function discoverUnjournaledUploads({ graceMs = defaultGraceMs, now = Date.now(), readInfo = lstat } = {}) {
   if (!Number.isSafeInteger(graceMs) || graceMs < 0 || !Number.isFinite(now)) {
     throw new Error('Invalid orphan discovery interval');
   }
@@ -17,12 +26,13 @@ export async function discoverUnjournaledUploads({ graceMs = defaultGraceMs, now
     const filePath = path.join(mediaRoot, entry.name);
     assertStoredPath(filePath);
     if (isActiveUpload(filePath)) continue;
-    const info = await lstat(filePath);
-    if (!info.isFile() || now - info.mtimeMs < graceMs) continue;
+    const info = await statIfPresent(filePath, readInfo);
+    if (!info?.isFile() || now - info.mtimeMs < graceMs) continue;
     if (await hasAnyVideoReference(filePath) || await hasAnyJournalReference(filePath)) continue;
     // Repeat the cheap local checks in case a writer touched the file during DB scans.
-    const latest = await lstat(filePath);
-    if (!latest.isFile() || isActiveUpload(filePath) || now - latest.mtimeMs < graceMs ||
+    const latest = await statIfPresent(filePath, readInfo);
+    if (!latest?.isFile() || isActiveUpload(filePath) || now - latest.mtimeMs < graceMs ||
+        latest.dev !== info.dev || latest.ino !== info.ino || latest.ctimeMs !== info.ctimeMs ||
         latest.mtimeMs !== info.mtimeMs || latest.size !== info.size) continue;
     candidates.push({ filePath, size: latest.size, modifiedAt: latest.mtime });
   }

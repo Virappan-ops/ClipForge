@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import multer from 'multer';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireOwned } from '../../middleware/requireOwned.js';
@@ -13,8 +14,11 @@ import { upload, probeVideo, removeStoredFile, removeQuarantinedFile,
 import { deleteVideoForUser } from './videos.delete.js';
 import { createIngestOutbox } from '../../jobs/ingestOutbox.js';
 import { requireStreamAuth, streamVideoProxy } from './videos.stream.js';
+import { canonicalYouTubeUrl } from '../../../../scripts/t20-downloader/protocol.mjs';
+import { downloadUrlVideo, urlImportEnabled } from './videos.import.js';
 
-export function createVideoRouter({ uploadMiddleware = upload, unlinkFile, renameFile } = {}) {
+export function createVideoRouter({ uploadMiddleware = upload, unlinkFile, renameFile,
+  importEnabled = urlImportEnabled, download = downloadUrlVideo } = {}) {
 const videoRouter = Router();
 const removeQuarantine = unlinkFile ? (filePath, operationId) =>
   removeQuarantinedFile(filePath, operationId, { unlinkFile }) : removeQuarantinedFile;
@@ -31,6 +35,16 @@ const uploadFields = permissionFields.extend({
   title: z.string().trim().min(1).max(200),
   game: z.string().trim().min(1).max(100).default('gta6'),
 });
+const importFields = uploadFields.extend({
+  type: z.literal('licensed'),
+  sourceUrl: z.string().max(2048),
+  attested: z.literal(true),
+});
+const importLimiter = rateLimit({ windowMs: 60_000, limit: 3,
+  keyGenerator: (request) => String(request.user._id),
+  handler: (_request, _response, next) => next(new HttpError(429, 'IMPORT_RATE_LIMIT', 'Too many URL import requests.')),
+});
+let importing = false;
 const listFields = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -69,6 +83,28 @@ videoRouter.get('/', async (request, response) => {
   response.json({ videos, page: input.page, limit: input.limit, total, storageBytes: usage[0]?.bytes || 0 });
 });
 
+videoRouter.get('/import/config', (_request, response) => response.json({ enabled: importEnabled() }));
+videoRouter.post('/import', (request, _response, next) => {
+  if (!importEnabled()) return next(new HttpError(403, 'IMPORT_DISABLED', 'URL import is disabled. Upload a file instead.'));
+  return next();
+}, importLimiter, async (request, response) => {
+  const input = parse(importFields, request.body);
+  const sourceUrl = canonicalYouTubeUrl(input.sourceUrl);
+  if (!sourceUrl) throw new HttpError(400, 'INVALID_IMPORT_URL', 'Enter a supported YouTube video URL.');
+  if (importing) throw new HttpError(429, 'IMPORT_BUSY', 'Another URL import is in progress.');
+  importing = true;
+  const abort = new AbortController();
+  const onClose = () => abort.abort();
+  response.once('close', onClose);
+  try {
+    const file = await download(sourceUrl, abort.signal);
+    return await acceptVideo(response, request.user._id, file, { ...input, sourceUrl }, 'url');
+  } finally {
+    response.removeListener('close', onClose);
+    importing = false;
+  }
+});
+
 videoRouter.post('/', (request, response, next) => {
   uploadMiddleware(request, response, (error) => {
     if (error?.storageErrors?.length) return next(new Error('Upload cleanup failed'));
@@ -80,16 +116,19 @@ videoRouter.post('/', (request, response, next) => {
   });
 }, async (request, response) => {
   if (!request.file) throw new HttpError(400, 'VALIDATION_ERROR', 'Video file is required');
-  const userId = request.user._id;
+  return acceptVideo(response, request.user._id, request.file, () => parse(uploadFields, request.body), 'upload');
+});
+
+async function acceptVideo(response, userId, file, input, sourceType) {
   let journal;
   try {
-    const input = parse(uploadFields, request.body);
-    const meta = await probeVideo(request.file.path, request.file.size);
+    if (typeof input === 'function') input = input();
+    const meta = await probeVideo(file.path, file.size, { imported: sourceType === 'url' });
     const videoId = new mongoose.Types.ObjectId();
     const permissionId = new mongoose.Types.ObjectId();
     const videoFields = {
       _id: videoId, userId, title: input.title, game: input.game,
-      sourceType: 'upload', filePath: request.file.path, creatorName: input.creatorName,
+      sourceType, filePath: file.path, creatorName: input.creatorName,
       sourceUrl: input.sourceUrl, meta, status: 'uploaded',
     };
     const permissionFields = {
@@ -100,7 +139,7 @@ videoRouter.post('/', (request, response, next) => {
     journal = await VideoDeletionJournal.create({ userId, videoId,
       operationId: randomUUID(), operationType: 'upload_rollback',
       videoSnapshot: videoFields, permissionSnapshots: [permissionFields],
-      filePaths: [request.file.path], stage: 'prepared' });
+      filePaths: [file.path], stage: 'prepared' });
     const video = await Video.create({
       ...videoFields,
     });
@@ -116,7 +155,7 @@ videoRouter.post('/', (request, response, next) => {
     return response.status(201).json({ video, permission });
   } catch (error) {
     if (!journal) {
-      await removeStoredFile(request.file.path);
+      await removeStoredFile(file.path);
       throw error;
     }
     const key = { _id: journal._id, userId, videoId: journal.videoId,
@@ -136,7 +175,7 @@ videoRouter.post('/', (request, response, next) => {
       if (await IngestOutbox.exists(outboxScope)) {
         throw new Error('Upload ingest outbox rollback was not confirmed', { cause: error });
       }
-      await removeStoredFile(request.file.path);
+      await removeStoredFile(file.path);
       await VideoDeletionJournal.deleteOne(key);
     } catch (rollbackError) {
       throw new AggregateError([error, rollbackError], 'Upload rollback needs recovery',
@@ -144,9 +183,9 @@ videoRouter.post('/', (request, response, next) => {
     }
     throw error;
   } finally {
-    releaseActiveUpload(request.file.path);
+    releaseActiveUpload(file.path);
   }
-});
+}
 
 videoRouter.get('/:id', requireOwned(Video), async (request, response) => {
   const video = response.locals.resource;

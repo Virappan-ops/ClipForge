@@ -1,0 +1,71 @@
+x-service: &restricted
+  image: sha256:9e8af33f0e50a254c0f0ba112339b4913a3f6069285b97ebca42a002a4cc6b95
+  platform: linux/amd64
+  pull_policy: never
+  profiles: [url-import]
+  user: "1000:1000"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  pids_limit: 64
+  entrypoint: ["node"]
+
+services:
+  downloader:
+    <<: *restricted
+    command: ["/app/t20-downloader/worker.mjs"]
+    environment:
+      URL_IMPORT_WORKER_KEY: "${URL_IMPORT_WORKER_KEY:-}"
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=128m,mode=1777
+      - /stage:rw,noexec,nosuid,nodev,size=72m,uid=1000,gid=1000,mode=0700
+    volumes:
+      - ./worker.mjs:/app/t20-downloader/worker.mjs:ro
+      - ./protocol.mjs:/app/t20-downloader/protocol.mjs:ro
+      - ../t20-isolation/fixtures.mjs:/app/t20-isolation/fixtures.mjs:ro
+    networks:
+      downloader:
+        ipv4_address: 172.30.253.10
+        ipv6_address: "fd20:cf:253::10"
+  gateway:
+    <<: *restricted
+    command: ["/app/t20-downloader/proxy.mjs"]
+    environment:
+      ALLOW_URL_DOWNLOAD: "${ALLOW_URL_DOWNLOAD:-false}"
+      URL_IMPORT_KEY: "${URL_IMPORT_KEY:-}"
+      URL_IMPORT_WORKER_KEY: "${URL_IMPORT_WORKER_KEY:-}"
+    ports: ["127.0.0.1:18891:18891"]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv6.conf.all.forwarding: "0"
+      net.ipv6.conf.default.forwarding: "0"
+    volumes:
+      - ./proxy.mjs:/app/t20-downloader/proxy.mjs:ro
+      - ./protocol.mjs:/app/t20-downloader/protocol.mjs:ro
+    networks:
+      downloader:
+        ipv4_address: 172.30.253.2
+        ipv6_address: "fd20:cf:253::2"
+      uplink:
+        ipv4_address: 172.30.254.2
+
+networks:
+  downloader:
+    internal: true
+    enable_ipv6: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config:
+        - subnet: 172.30.253.0/28
+          gateway: 172.30.253.1
+        - subnet: "fd20:cf:253::/64"
+          gateway: "fd20:cf:253::1"
+  uplink:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.254.0/28
