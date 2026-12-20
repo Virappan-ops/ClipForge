@@ -115,7 +115,7 @@ export default function FilmstripTransform({ compact = false, title = '16:9 → 
         >
           <img
             src="/desert-run.webp"
-            alt="Sample wide gameplay frame transforming into three vertical Shorts"
+            alt="Original driving illustration transforming into three vertical Shorts"
             draggable="false"
           />
           <svg className="ft-sprockets" viewBox="0 0 600 24" preserveAspectRatio="none" aria-hidden="true">

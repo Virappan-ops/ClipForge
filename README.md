@@ -12,7 +12,7 @@ React/Vite/Zustand frontend → authenticated Express/MongoDB API → Redis/Bull
 
 Tested reference: Windows, Node 24.22.1, Python 3.13.1, 16 GB RAM and RTX 3050 6 GB for optional local Ollama. One heavy local GPU job at a time. CPU analysis and libx264 rendering work without CUDA/NVENC; cloud latency is not benchmarked. Install Git, Node/npm, Python, FFmpeg/ffprobe on PATH, native MongoDB and Docker Desktop Linux engine (for existing Redis configuration). Install Ollama only for local enhancement.
 
-Rendering requires FFmpeg with libass/drawtext and trusted installed fonts. Windows preserves existing mappings; Linux discovers Liberation Sans, then DejaVu Sans, or uses an absolute `FONT_DIRECTORY`. Missing/unsafe fonts fail clearly. Actual Linux captioned/branded video and a thumbnail passed using distro-installed DejaVu. Font appearance differs across machines. No font binaries were added or redistributed; retain distro licenses and never redistribute proprietary Windows fonts without rights.
+Rendering requires FFmpeg with libass/drawtext and trusted installed fonts. Windows preserves existing mappings; Linux discovers Liberation Sans, then DejaVu Sans, or uses an absolute `FONT_DIRECTORY`. Missing/unsafe fonts fail clearly. Actual Linux captioned/branded video and a thumbnail passed using distro-installed DejaVu. Font appearance differs across machines. The browser bundles 30 OFL-licensed WOFF2 web-font files with notices in [fonts/LICENSES.txt](frontend/public/fonts/LICENSES.txt). These are separate from installed FFmpeg rendering fonts; retain distro licenses and never redistribute proprietary Windows fonts without rights.
 
 ## Install and configure
 

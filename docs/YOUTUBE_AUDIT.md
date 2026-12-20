@@ -1,6 +1,6 @@
 # T17 YouTube configuration and audit
 
-T17 recorded one real private upload of the Petrol Pump Short to the J A A T test channel. The owner confirmed video `qZaElGxNmI0` was Private in YouTube Studio. Public visibility and scheduling were tested with mocked Google responses only. No real public or scheduled publishing was authorized or performed.
+T17 recorded one real private upload of an owner-authorized test Short to an owner-authorized test channel. The owner confirmed it was Private in YouTube Studio. Channel, title and video identifiers are omitted from public documentation. Public visibility and scheduling were tested with mocked Google responses only. No real public or scheduled publishing was authorized or performed.
 
 ## Verified official references
 
