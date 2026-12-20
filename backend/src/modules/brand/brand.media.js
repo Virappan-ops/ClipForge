@@ -1,16 +1,25 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile, lstat } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { HttpError } from '../../utils/httpError.js';
 import { originalPath } from '../shorts/shorts.media.js';
 import templates from './thumbnail-templates.json' with { type: 'json' };
+import { resolveRenderFont } from './brand.fonts.js';
+import {
+  buildLegacyThumbnailGraph,
+  buildThumbnailGraph,
+  contrastingHex,
+  isLegacyThumbnailRequest,
+  resolveAspectDimensions,
+  safeHex,
+  sanitizeText,
+} from './brand.render.js';
 
 export const logoInputLimit = 1024 * 1024;
 export const logoLimit = 512 * 1024;
 const signature = Buffer.from('89504e470d0a1a0a','hex');
-const font = String.raw`fontfile=C\\:/Windows/Fonts/arialbd.ttf`;
 const invalidPng = () => new HttpError(422,'INVALID_PNG','Upload one valid static PNG with dimensions up to 4096×4096');
 const exec = promisify(execFile);
 function run(program,args,cwd,signal,maxBuffer = 1024 * 1024) {
@@ -68,47 +77,26 @@ function rgb(hex) {
   return hex.match(/../g).map(channel => Number.parseInt(channel,16));
 }
 
-function contrastingText(hex) {
-  const [red,green,blue] = rgb(hex).map(channel => {
-    const srgb = channel/255;
-    return srgb <= .04045 ? srgb/12.92 : ((srgb+.055)/1.055)**2.4;
-  });
-  const luminance = .2126*red + .7152*green + .0722*blue;
-  const blackContrast = (luminance+.05)/.05;
-  const whiteContrast = 1.05/(luminance+.05);
-  return blackContrast >= whiteContrast ? 'black' : 'white';
-}
-
 function differentBands(first,second) {
-  const right = rgb(second);
-  return rgb(first).some((channel,index) => Math.abs(channel-right[index]) >= 48);
+  const right = rgb(safeHex(second));
+  return rgb(safeHex(first)).some((channel,index) => Math.abs(channel-right[index]) >= 48);
 }
 
-function templateGraph(template,colors,title) {
-  const [accent,secondary] = colors.map(color => '0x'+color);
-  const box = (x,y,w,h,c) => ['drawbox=x='+x,'y='+y,'w='+w,'h='+h,'color='+c,'t=fill'].join(':');
-  const size = Math.min(48,Math.floor(1100/Math.max(...title.split('\n').map(line => [...line].length))));
-  const headline = (y,color) => 'drawtext='+font+':textfile=title.txt:expansion=none:fix_bounds=1:fontcolor='+color+
-    ':fontsize='+size+':line_spacing=8:x=(w-text_w)/2:y='+y;
-  switch (template) {
-    case 'clutch': return [box(0,480,1280,240,'black@0.76'),box(48,525,10,143,accent),headline(536,'white')];
-    case 'highlight': return [box(0,0,1280,176,accent),headline(30,contrastingText(colors[0]))];
-    case 'versus': return [box(0,0,125,720,accent+'@0.85'),box(1155,0,125,720,secondary+'@0.85'),
-      box(0,526,1280,194,'black@0.76'),'drawtext='+font+':text=VS:fontcolor=white:borderw=4:fontsize=84:x=(w-text_w)/2:y=290',
-      headline(565,'white')];
-    default: throw new HttpError(400,'INVALID_TEMPLATE','Unknown thumbnail template');
-  }
-}
-
-export function thumbnailTitle(text) {
+export function thumbnailTitle(text, { legacy = true } = {}) {
   const lines = text.trim().split(/\r?\n/);
-  if (lines.length > 2 || lines.some(line => !line.trim() || [...line].length > 38 || /\p{Cc}/u.test(line))) {
-    throw new HttpError(400,'INVALID_TITLE','Use one or two nonempty lines, up to 38 characters each');
+  const maxLines = legacy ? 2 : 3;
+  const maxChars = legacy ? 38 : 100;
+  if (lines.length > maxLines || lines.some(line => !line.trim() || [...line].length > maxChars || /\p{Cc}/u.test(line))) {
+    throw new HttpError(400,'INVALID_TITLE', legacy
+      ? 'Use one or two nonempty lines, up to 38 characters each'
+      : 'Use one to three nonempty lines, up to 100 characters each');
   }
-  return lines.map(line => line.trim()).join('\n');
+  return lines.map(line => sanitizeText(line)).join('\n');
 }
 
-export async function generateThumbnail(video,{ seconds,template,title,colors },signal) {
+export async function generateThumbnail(video, options, signal, rawBody = options) {
+  const { seconds, template, title, colors } = options;
+  const legacy = isLegacyThumbnailRequest(options, rawBody);
   const source = await originalPath(video);
   const { stdout } = await run('ffprobe',['-v','error','-protocol_whitelist','file','-format_whitelist','mov,matroska,webm',
     '-show_streams','-show_format','-of','json',source],undefined,signal);
@@ -122,24 +110,51 @@ export async function generateThumbnail(video,{ seconds,template,title,colors },
     throw new HttpError(422,'INVALID_FRAME_TIME','Frame time is outside the source video');
   }
   const preset = templates[template];
+  if (!preset) throw new HttpError(400,'INVALID_TEMPLATE','Unknown thumbnail template');
   const palette = [colors?.[0] ?? preset.colors[0],colors?.[1] ?? preset.colors[1]];
   if (template === 'versus' && !differentBands(...palette)) {
     palette[1] = differentBands(palette[0],preset.colors[1]) ? preset.colors[1] :
-      contrastingText(palette[0]) === 'black' ? '000000' : 'FFFFFF';
+      contrastingHex(palette[0]) === '000000' ? '000000' : 'FFFFFF';
   }
-  await lstat('C:/Windows/Fonts/arialbd.ttf').catch(error => {
-    throw new Error('Thumbnail rendering requires installed Arial Bold in C:/Windows/Fonts',{cause:error});
-  });
+  await resolveRenderFont(options.headlineFont || 'Inter', options.headlineWeight ?? 700);
+  const { width: targetW, height: targetH } = legacy
+    ? { width: 1280, height: 720 }
+    : resolveAspectDimensions(options.aspectRatio || '9:16');
+
   return workspace(async directory => {
-    const headline = thumbnailTitle(title);
-    await writeFile(path.join(directory,'title.txt'),headline,{flag:'wx'});
-    const graph = ['scale=1280:720:force_original_aspect_ratio=increase','crop=1280:720','setsar=1',
-      ...templateGraph(template,palette,headline)].join(',');
-    const { stdout:png } = await run('ffmpeg',['-v','error','-xerror','-ss',String(seconds),
-      '-protocol_whitelist','file','-format_whitelist','mov,matroska,webm','-i',source,'-map','0:'+picture.index,
-      '-frames:v','1','-vf',graph,'-pix_fmt','rgb24','-c:v','png','-f','image2pipe','pipe:1'],directory,signal,4*1024*1024);
+    const headline = thumbnailTitle(title, { legacy });
+    let ffmpegArgs;
+    if (legacy) {
+      const graph = await buildLegacyThumbnailGraph(template, palette, headline, directory);
+      ffmpegArgs = ['-v','error','-xerror','-ss',String(seconds),
+        '-protocol_whitelist','file','-format_whitelist','mov,matroska,webm','-i',source,'-map','0:'+picture.index,
+        '-frames:v','1','-vf',graph,'-pix_fmt','rgb24','-c:v','png','-f','image2pipe','pipe:1'];
+    } else {
+      const composed = await buildThumbnailGraph({
+        width: targetW,
+        height: targetH,
+        options: { ...options, title: headline },
+        colors: palette,
+        watermark: options.watermark,
+      });
+      for (const item of composed.textFiles) {
+        await writeFile(path.join(directory, item.file), item.content, { flag: 'wx' });
+      }
+      if (options.watermark?.png?.length) {
+        await writeFile(path.join(directory, 'watermark.png'), options.watermark.png, { flag: 'wx' });
+      }
+      const hasWm = Boolean(options.watermark?.png?.length);
+      const filterInputGraph = composed.filterComplex.replaceAll('[0:v]', `[0:${picture.index}]`);
+      ffmpegArgs = ['-v','error','-xerror','-ss',String(seconds),
+        '-protocol_whitelist','file','-format_whitelist','mov,matroska,webm','-i',source,
+        ...(hasWm ? composed.extraInputs : []),
+        '-filter_complex', filterInputGraph,
+        '-map', composed.outputPad,
+        '-frames:v','1','-pix_fmt','rgb24','-c:v','png','-f','image2pipe','pipe:1'];
+    }
+    const { stdout:png } = await run('ffmpeg', ffmpegArgs, directory, signal, 16 * 1024 * 1024);
     const {width,height} = pngDimensions(png);
-    if (width !== 1280 || height !== 720) throw new Error('Thumbnail output failed PNG dimension verification');
+    if (width !== targetW || height !== targetH) throw new Error('Thumbnail output failed PNG dimension verification');
     return png;
   });
 }

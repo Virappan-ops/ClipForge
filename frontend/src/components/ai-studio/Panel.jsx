@@ -1,11 +1,7 @@
-export default function Panel({ title, error, retry, loading, empty, children }) {
-  return <section className="rounded-lg border p-4" aria-label={title}>
-    <h2 className="text-xl font-medium">{title}</h2>
-    {error && <div role="alert" className="status-error mt-2">
-      <p>{error.message}</p>{retry && <button type="button" onClick={retry}>Retry</button>}
-    </div>}
-    {loading && <p role="status">Loading {title.toLowerCase()}…</p>}
-    {!error && !loading && empty && <p>{empty}</p>}
-    {children}
-  </section>;
+import {Icon} from '../ui/Identity.jsx';
+const icons={Analysis:'health','Source preview':'videos','Select a video':'layers',Scenes:'shorts',Transcript:'menu','Hype curve':'analytics',Moments:'ai-studio'};
+export default function Panel({title,error,retry,loading,empty,children}){
+  return <section className="discovery-panel" aria-label={title}><header><Icon name={icons[title]||'videos'}/><h2>{title}</h2></header><div className="panel-content">
+  {error&&<div role="alert" className="form-error">{error.message} {retry&&<button onClick={retry}>Retry</button>}</div>}
+  {loading&&<p role="status">Loading {title.toLowerCase()}…</p>}{!error&&!loading&&empty&&<p className="panel-note">{empty}</p>}{children}</div></section>;
 }

@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { mail } from '../src/modules/auth/mail.js';
+import { challengeKey, sendCode, verifyCode } from '../src/modules/auth/otp.js';
+import { ticketRedis, closeEventTicketStore } from '../src/modules/events/events.tickets.js';
+
+test('email challenge cooldown, resend, expiry, five attempts, purpose and one-time use', async t => {
+  const email=randomUUID()+'@example.test';
+  let code;
+  t.mock.method(mail,'sendCode',async (_email,_purpose,value)=>{code=value;});
+  t.after(closeEventTicketStore);
+  const redis=await ticketRedis();
+  const key=challengeKey(email,'register');
+  await sendCode(email,'register');
+  const original=code;
+  assert.match(code,/^\d{6}$/);
+  assert((await redis.ttl(key))<=600);
+  assert.notEqual(await redis.hGet(key,'digest'),code);
+  await assert.rejects(sendCode(email,'register'),{status:429});
+  await assert.rejects(verifyCode(email,'reset',code),{status:400});
+  await redis.del(key+':cooldown');
+  await sendCode(email,'register');
+  if(original!==code) await assert.rejects(verifyCode(email,'register',original),{status:400});
+  const results=await Promise.allSettled([verifyCode(email,'register',code),verifyCode(email,'register',code)]);
+  assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+  await redis.del(key+':cooldown');
+  await sendCode(email,'register');
+  for(let i=0;i<5;i++) await assert.rejects(verifyCode(email,'register',code==='000000'?'111111':'000000'),{status:400});
+  await assert.rejects(verifyCode(email,'register',code),{status:400});
+  await redis.del(key+':cooldown');
+  await sendCode(email,'register');
+  await redis.expire(key,0);
+  await assert.rejects(verifyCode(email,'register',code),{status:400});
+});

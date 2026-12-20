@@ -1,0 +1,156 @@
+/* Brand Studio — Template Gallery, Renderer & Controls */
+
+/* ── Template Gallery ────────────────────────────────────────── */
+.tpl-gallery-panel { background:var(--surface); border:var(--line); border-radius:var(--radius); overflow:hidden; margin-bottom:1.35rem }
+.tpl-gallery-head { display:flex; align-items:center; justify-content:space-between; gap:.8rem; padding:.9rem 1.15rem; border-bottom:var(--line); flex-wrap:wrap }
+.tpl-gallery-title { display:flex; align-items:center; gap:.55rem }
+.tpl-gallery-title h2 { font-size:1.05rem; font-weight:650; letter-spacing:-.03em }
+.tpl-gallery-title svg { color:var(--accent); flex:none }
+.tpl-gallery-filters { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap }
+.tpl-cat-btn { padding:.3rem .65rem; font-size:.78rem; border-radius:20px; border:var(--line); background:var(--background); color:var(--muted); cursor:pointer }
+.tpl-cat-btn[aria-pressed=true] { background:var(--signal); color:var(--accent-ink); border-color:var(--signal); font-weight:600 }
+.tpl-preview-only-pill { display:inline-flex; align-items:center; gap:.32rem; padding:.14rem .55rem; border-radius:20px; font-size:.72rem; border:var(--line); color:var(--muted); background:var(--soft) }
+
+.tpl-gallery-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(9.6rem,1fr)); gap:.85rem; padding:1.1rem; max-height:29rem; overflow-y:auto }
+.tpl-card { display:grid; gap:.45rem; padding:.5rem; border:var(--line); border-radius:var(--radius); background:var(--background); text-align:left; cursor:pointer; transition:border-color .15s,transform .15s,box-shadow .15s; min-width:0 }
+.tpl-card:hover { border-color:var(--accent); transform:translateY(-2px) }
+.tpl-card:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+.tpl-card[data-selected=true] { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 30%,transparent); background:var(--soft) }
+.tpl-card-thumb { width:100%; aspect-ratio:9/16; border-radius:4px; overflow:hidden; position:relative; container-type:inline-size }
+.tpl-card-meta { display:grid; gap:.12rem; min-width:0 }
+.tpl-card-meta strong { font-size:.79rem; font-weight:650; color:var(--foreground); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.tpl-card-meta small { font-size:.7rem; color:var(--muted) }
+
+/* ── Main 9:16 Preview Stage ─────────────────────────────────── */
+.tpl-stage-wrap { padding:1rem; display:grid; justify-items:center; gap:.75rem }
+.tpl-stage-frame { width:min(100%,18.5rem); aspect-ratio:9/16; border-radius:8px; overflow:hidden; position:relative; border:var(--line); box-shadow:var(--shadow); container-type:inline-size }
+.tpl-safe-guide { position:absolute; inset:8% 6% 12%; border:1px dashed rgba(255,255,255,.22); border-radius:4px; pointer-events:none; z-index:12 }
+.tpl-stage-tools { display:flex; align-items:center; justify-content:space-between; gap:.5rem; width:100%; flex-wrap:wrap; font-size:.76rem; color:var(--muted) }
+
+/* ── Shared Canvas (scales smoothly from card to stage via cqw) ─ */
+.tpl-canvas { position:relative; width:100%; height:100%; overflow:hidden; user-select:none; display:flex; flex-direction:column; isolation:isolate }
+.tpl-media-layer { position:relative; overflow:hidden; background:#141614 }
+.tpl-media-layer img,
+.tpl-media-layer video { width:100%; height:100%; object-fit:cover; display:block }
+.tpl-media-dim { position:absolute; inset:0; pointer-events:none }
+
+/* Watermark inside template preview */
+.tpl-watermark { position:absolute; z-index:10; pointer-events:none; display:flex; align-items:center; justify-content:center }
+.tpl-watermark img { width:100%; height:100%; object-fit:contain }
+.tpl-watermark-placeholder { width:100%; aspect-ratio:1; border:1px dashed rgba(255,255,255,.45); border-radius:4px; background:rgba(0,0,0,.25); display:grid; place-items:center; color:rgba(255,255,255,.7); font-size:4.5cqw }
+
+/* Typography primitives inside canvas */
+.tpl-text-block { position:relative; z-index:6; display:grid; gap:2.2cqw; min-width:0 }
+.tpl-badge { display:inline-block; font-size:3.8cqw; font-weight:650; letter-spacing:.12em; text-transform:uppercase; line-height:1.2 }
+.tpl-category { display:inline-block; font-size:4.1cqw; font-weight:700; letter-spacing:.09em; text-transform:uppercase; line-height:1.2 }
+.tpl-headline { margin:0; word-break:break-word; overflow-wrap:anywhere }
+.tpl-subtitle { margin:0; font-size:4.8cqw; opacity:.86; line-height:1.28; word-break:break-word }
+.tpl-caption { margin:0; font-size:4.5cqw; opacity:.9; line-height:1.34; word-break:break-word }
+.tpl-creator { font-size:4.3cqw; font-weight:650; line-height:1.2 }
+.tpl-handle { font-size:3.8cqw; opacity:.72; line-height:1.2 }
+.tpl-rule { height:.6cqw; width:18cqw; border-radius:2px }
+
+/* ── 15 Distinct Layout Variants ─────────────────────────────── */
+
+/* 01. Editorial */
+.tpl-v-editorial-cover { padding:7cqw 6cqw; justify-content:space-between }
+.tpl-v-editorial-cover .tpl-media-layer { position:absolute; inset:28% 5% 14% 18%; border-radius:2px; z-index:2 }
+.tpl-v-editorial-cover .tpl-editorial-foot { position:relative; z-index:6; display:flex; align-items:center; justify-content:space-between; border-top:1px solid currentColor; padding-top:2.5cqw; opacity:.85 }
+
+/* 02. Social Frame */
+.tpl-v-social-card { padding:6cqw; gap:3.5cqw; justify-content:center }
+.tpl-v-social-card .tpl-social-shell { border-radius:10px; overflow:hidden; border:1px solid rgba(0,0,0,.1); display:grid; gap:0; box-shadow:0 6px 20px rgba(0,0,0,.09) }
+.tpl-v-social-card .tpl-social-head { display:flex; align-items:center; gap:2.5cqw; padding:3.5cqw 4cqw }
+.tpl-v-social-card .tpl-avatar-dot { width:8.5cqw; height:8.5cqw; border-radius:50%; display:grid; place-items:center; font-size:4cqw; font-weight:700; flex:none }
+.tpl-v-social-card .tpl-media-layer { aspect-ratio:1/1; width:100% }
+.tpl-v-social-card .tpl-social-foot { padding:3.5cqw 4cqw; display:grid; gap:1.6cqw }
+
+/* 03. Cinematic */
+.tpl-v-letterbox { justify-content:space-between; padding:6cqw 5cqw }
+.tpl-v-letterbox .tpl-media-layer { position:absolute; inset:17% 0; z-index:1 }
+.tpl-v-letterbox .tpl-cinema-top { position:relative; z-index:6; display:flex; justify-content:space-between; align-items:center; opacity:.8 }
+.tpl-v-letterbox .tpl-cinema-bottom { position:relative; z-index:6; display:grid; gap:2cqw; padding-bottom:2cqw }
+
+/* 04. Swiss Minimal */
+.tpl-v-swiss-grid { padding:6cqw; justify-content:space-between; gap:4cqw }
+.tpl-v-swiss-grid .tpl-swiss-top { display:grid; gap:2.5cqw; border-bottom:1.5px solid currentColor; padding-bottom:4cqw }
+.tpl-v-swiss-grid .tpl-media-layer { flex:1; width:100%; min-height:0 }
+.tpl-v-swiss-grid .tpl-swiss-foot { display:flex; justify-content:space-between; align-items:center; padding-top:2cqw; border-top:1px solid currentColor }
+
+/* 05. Glass Creator */
+.tpl-v-glass-float { padding:6cqw; justify-content:space-between }
+.tpl-v-glass-float .tpl-media-layer { position:absolute; inset:0; z-index:1 }
+.tpl-v-glass-float .tpl-glass-pill { position:relative; z-index:6; align-self:flex-start; padding:2cqw 3.8cqw; border-radius:999px; backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.25) }
+.tpl-v-glass-float .tpl-glass-card { position:relative; z-index:6; padding:4.5cqw; border-radius:10px; backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.24); display:grid; gap:2cqw }
+
+/* 06. Bold Statement */
+.tpl-v-bold-poster { padding:6cqw 5cqw; justify-content:space-between }
+.tpl-v-bold-poster .tpl-media-layer { flex:1; margin:3cqw 0; border-radius:4px; min-height:0 }
+.tpl-v-bold-poster .tpl-poster-strip { padding:2.5cqw 3.5cqw; border-radius:3px; display:flex; justify-content:space-between; align-items:center }
+
+/* 07. Modern Collage */
+.tpl-v-collage-layered { padding:6cqw; justify-content:space-between }
+.tpl-v-collage-layered .tpl-collage-plate { position:absolute; top:14%; left:8%; right:14%; bottom:32%; border-radius:6px; z-index:1 }
+.tpl-v-collage-layered .tpl-media-layer { position:absolute; top:18%; left:14%; right:8%; bottom:36%; border-radius:6px; z-index:2; box-shadow:0 10px 24px rgba(0,0,0,.22); transform:rotate(-1.5deg) }
+.tpl-v-collage-layered .tpl-collage-top { position:relative; z-index:6; display:flex; justify-content:space-between; align-items:center }
+.tpl-v-collage-layered .tpl-collage-bottom { position:relative; z-index:6; display:grid; gap:1.8cqw }
+
+/* 08. Luxury Editorial */
+.tpl-v-luxury-frame { padding:5cqw }
+.tpl-v-luxury-frame .tpl-luxury-border { width:100%; height:100%; border:1px solid currentColor; padding:4cqw; display:flex; flex-direction:column; justify-content:space-between; gap:3cqw }
+.tpl-v-luxury-frame .tpl-media-layer { flex:1; min-height:0; border:1px solid rgba(255,255,255,.2) }
+
+/* 09. Creator Post */
+.tpl-v-creator-post { padding:6cqw; justify-content:center; gap:3.5cqw }
+.tpl-v-creator-post .tpl-post-head { display:flex; align-items:center; gap:2.8cqw }
+.tpl-v-creator-post .tpl-avatar-dot { width:9cqw; height:9cqw; border-radius:50%; display:grid; place-items:center; font-size:4.2cqw; font-weight:700; flex:none }
+.tpl-v-creator-post .tpl-media-layer { aspect-ratio:16/10; width:100%; border-radius:8px }
+
+/* 10. Kinetic Type */
+.tpl-v-kinetic-stagger { padding:7cqw 5.5cqw; justify-content:space-between }
+.tpl-v-kinetic-stagger .tpl-media-layer { position:absolute; inset:0; z-index:1 }
+.tpl-v-kinetic-stagger .tpl-kinetic-center { position:relative; z-index:6; display:grid; gap:2.5cqw }
+.tpl-v-kinetic-stagger .tpl-kinetic-sub { display:inline-block; padding:1.6cqw 3cqw; width:fit-content; font-weight:700 }
+
+/* 11. Retro Modern */
+.tpl-v-retro-badge { padding:5.5cqw; justify-content:space-between; gap:3cqw }
+.tpl-v-retro-badge .tpl-retro-inner { width:100%; height:100%; border:2px solid currentColor; border-radius:8px; padding:4.5cqw; display:flex; flex-direction:column; justify-content:space-between; gap:3cqw }
+.tpl-v-retro-badge .tpl-media-layer { flex:1; border-radius:6px; border:2px solid currentColor; min-height:0 }
+
+/* 12. Spotlight */
+.tpl-v-spotlight-bleed { padding:7cqw 6cqw; justify-content:flex-end }
+.tpl-v-spotlight-bleed .tpl-media-layer { position:absolute; inset:0; z-index:1 }
+
+/* 13. Split Canvas */
+.tpl-v-split-dual { padding:0; justify-content:space-between }
+.tpl-v-split-dual .tpl-media-layer { width:100%; flex:none }
+.tpl-v-split-dual .tpl-split-body { flex:1; padding:5.5cqw; display:flex; flex-direction:column; justify-content:space-between; gap:2.5cqw; min-height:0 }
+
+/* 14. Studio Frame */
+.tpl-v-studio-strip { padding:5.5cqw; justify-content:space-between; gap:3cqw }
+.tpl-v-studio-strip .tpl-studio-top { display:flex; align-items:center; justify-content:space-between; gap:2cqw }
+.tpl-v-studio-strip .tpl-media-layer { flex:1; border-radius:8px; min-height:0; border:1px solid rgba(255,255,255,.15) }
+.tpl-v-studio-strip .tpl-studio-pill { padding:1.3cqw 3cqw; border-radius:999px; font-size:3.5cqw; font-weight:700 }
+
+/* 15. Signature */
+.tpl-v-signature-script { padding:7cqw 6cqw; justify-content:space-between }
+.tpl-v-signature-script .tpl-media-layer { position:absolute; inset:0; z-index:1 }
+.tpl-v-signature-script .tpl-sig-top { position:relative; z-index:6 }
+.tpl-v-signature-script .tpl-sig-bottom { position:relative; z-index:6; display:grid; gap:2cqw }
+
+/* ── Template Controls Panel ─────────────────────────────────── */
+.tpl-controls-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem }
+.tpl-vis-grid { display:flex; flex-wrap:wrap; gap:.55rem }
+.tpl-vis-toggle { display:inline-flex; align-items:center; gap:.35rem; padding:.3rem .6rem; border:var(--line); border-radius:var(--radius); background:var(--background); font-size:.78rem; cursor:pointer }
+.tpl-vis-toggle input { accent-color:var(--accent) }
+.tpl-align-group { display:inline-flex; border:var(--line); border-radius:var(--radius); overflow:hidden }
+.tpl-align-group button { border:0; border-radius:0; padding:.35rem .7rem; font-size:.79rem; background:var(--background); color:var(--muted); cursor:pointer }
+.tpl-align-group button[aria-pressed=true] { background:var(--signal); color:var(--accent-ink); font-weight:600 }
+
+@media (max-width:700px) {
+  .tpl-controls-grid { grid-template-columns:minmax(0,1fr) }
+  .tpl-gallery-grid { grid-template-columns:repeat(auto-fill,minmax(7.6rem,1fr)) }
+}
+@media (prefers-reduced-motion:reduce) {
+  .tpl-card:hover { transform:none }
+}

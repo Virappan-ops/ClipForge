@@ -1,3 +1,4 @@
+import { ownedJob, withAccount } from '../services/accountLifecycle.js';
 import { randomUUID } from 'node:crypto';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
@@ -35,34 +36,39 @@ const accountKey = account=>({userId:account.userId,_id:account._id,status:'conn
 
 export async function dispatchMetrics(queue,now=new Date()) {
   for await (const {_id:userId} of User.find().select('_id').lean().cursor()) {
-    for await (const account of SocialAccount.find({userId,platform:'youtube',analyticsPurgePending:true}).lean().cursor()) {
-      await purgeAnalytics(account);
-    }
-    for await (const account of SocialAccount.find({userId,platform:'youtube',analyticsEnabled:true}).lean().cursor()) {
-      if (!accountEnabled(account)) {
-        await disableAnalytics(account).catch(error=>{if(error.code!=='ANALYTICS_CHANGED') throw error;});
-        continue;
-      }
-      const generation = generationOf(account);
-      if (account.analyticsPullAfter>now) continue;
-      const delivery = {userId:String(userId),accountId:String(account._id),generation};
-      if (!account.analyticsCheckedAt || +now-+account.analyticsCheckedAt>=accountCheckMs) {
-        if (account.analyticsCheckAfter>now) continue;
-        await queue.add('check',delivery,{jobId:['metrics-check',account._id,generation].join('-'),
-          removeOnComplete:true,removeOnFail:true});
-        continue;
-      }
-      for await (const post of Post.find({...postScope(account),status:{$in:statuses},
-        remoteId:{$type:'string'}}).lean().cursor()) {
-        const kind = dueWork(post,generation,now);
-        if (kind) await queue.add('pull',{...delivery,postId:String(post._id),kind},{
-          jobId:['metrics',post._id,generation,kind].join('-'),removeOnComplete:true,removeOnFail:true});
-      }
-    }
+    try {
+      await withAccount(userId,'dispatch', async () => {
+        for await (const account of SocialAccount.find({userId,platform:'youtube',analyticsPurgePending:true}).lean().cursor()) {
+          await purgeAnalytics(account);
+        }
+        for await (const account of SocialAccount.find({userId,platform:'youtube',analyticsEnabled:true}).lean().cursor()) {
+          if (!accountEnabled(account)) {
+            await disableAnalytics(account).catch(error=>{if(error.code!=='ANALYTICS_CHANGED') throw error;});
+            continue;
+          }
+          const generation = generationOf(account);
+          if (account.analyticsPullAfter>now) continue;
+          const delivery = {userId:String(userId),accountId:String(account._id),generation};
+          if (!account.analyticsCheckedAt || +now-+account.analyticsCheckedAt>=accountCheckMs) {
+            if (account.analyticsCheckAfter>now) continue;
+            await queue.add('check',delivery,{jobId:['metrics-check',account._id,generation].join('-'),
+              removeOnComplete:true,removeOnFail:true});
+            continue;
+          }
+          for await (const post of Post.find({...postScope(account),status:{$in:statuses},
+            remoteId:{$type:'string'}}).lean().cursor()) {
+            const kind = dueWork(post,generation,now);
+            if (kind) await queue.add('pull',{...delivery,postId:String(post._id),kind},{
+              jobId:['metrics',post._id,generation,kind].join('-'),removeOnComplete:true,removeOnFail:true});
+          }
+        }
+      });
+    } catch (error) { if (error.code !== 'ACCOUNT_UNAVAILABLE') throw error; }
   }
 }
 
-export async function processMetric(job,{youtube=createYouTube(),report=analyticsClient(),now=new Date()}={}) {
+export const processMetric = ownedJob('metricsWorker', runJob);
+async function runJob(job,{youtube=createYouTube(),report=analyticsClient(),now=new Date()}={}) {
   const {userId,accountId,generation,postId,kind} = job.data;
   const account = await connectedAccount(userId,accountId);
   if (!accountEnabled(account) || generationOf(account)!==generation || account.analyticsPullAfter>now) return;

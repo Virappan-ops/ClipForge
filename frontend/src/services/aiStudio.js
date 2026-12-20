@@ -48,6 +48,7 @@ export function createAiStudioApi({ fetchImpl = fetch, origin = baseUrl } = {}) 
     return blob ? readLimitedBlob(response, signal) : response.json();
   }
   return {
+    capabilities: (token, signal) => request('/api/analysis/capabilities', token, { signal }),
     video: (id, token, signal) => request(video(id), token, { signal }),
     proxy: (id, token, signal) => request(`${video(id)}/stream`, token, { signal, blob: true }),
     analysis: (id, token, signal) => request(`${video(id)}/analysis`, token, { signal }),
@@ -58,7 +59,16 @@ export function createAiStudioApi({ fetchImpl = fetch, origin = baseUrl } = {}) 
       return request(`${video(id)}/${panel}?${query}`, token, { signal });
     },
     updateMoment: (id, token, state) => request(`/api/moments/${encodeURIComponent(id)}`, token,
-      { method: 'PATCH', body: { state } }),
+      { method: 'PATCH', body: typeof state === 'string' ? {state} : state }),
+    generateShorts: (runId, token, body) => request(`/api/analysis/${encodeURIComponent(runId)}/generate-shorts`, token,
+      { method: 'POST', body }),
+    batches: (runId, token, signal) => request(`/api/analysis/${encodeURIComponent(runId)}/batches`, token, { signal }),
+    batchStatus: (batchId, token, signal) => request(`/api/batches/${encodeURIComponent(batchId)}`, token, { signal }),
+    retryBatchFailed: (runId, batchId, token) => request(
+      `/api/analysis/${encodeURIComponent(runId)}/batches/${encodeURIComponent(batchId)}/retry-failed`,
+      token,
+      { method: 'POST', body: {} },
+    ),
   };
 }
 

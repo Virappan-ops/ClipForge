@@ -30,7 +30,8 @@ async function setup(callback) {
     await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi',
       '-i', 'testsrc2=size=160x90:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=16000',
       '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', source], { timeout: 20000 });
-    const userId = new mongoose.Types.ObjectId();
+    const { User } = await import('../src/models/user.js');
+    const {_id:userId} = await User.create({email:'ingest@example.test',name:'Fixture',passwordHash:'unused'});
     const meta = await probeVideo(source, (await stat(source)).size);
     const video = await Video.create({ userId, title: 'Synthetic footage', sourceType: 'upload',
       filePath: source, meta, status: 'uploaded' });

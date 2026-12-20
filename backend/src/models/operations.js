@@ -30,3 +30,24 @@ const auditLogSchema = ownedSchema({
   at: { type: Date, default: Date.now },
 });
 export const AuditLog = mongoose.model('AuditLog', auditLogSchema);
+
+const accountDeletionEvidenceSchema = ownedSchema({
+  storage: {
+    mediaDir: { type: String, required: true },
+    renderDir: { type: String, required: true },
+    avatarDir: { type: String, required: true },
+  },
+  videoIds: { type: [String], default: [] },
+  assetIds: { type: [String], default: undefined },
+  mediaNames: { type: [String], default: [] },
+  renderTargets: {
+    type: [new Schema({ shortId: String, attemptToken: String }, { _id: false })],
+    default: [],
+  },
+  avatarKeys: { type: [String], default: [] },
+});
+accountDeletionEvidenceSchema.index({ userId: 1 }, { unique: true });
+export const AccountDeletionEvidence = mongoose.model(
+  'AccountDeletionEvidence',
+  accountDeletionEvidenceSchema,
+);

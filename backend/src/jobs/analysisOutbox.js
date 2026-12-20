@@ -1,3 +1,4 @@
+import { withAccount } from '../services/accountLifecycle.js';
 import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import { env } from '../config/env.js';
@@ -25,27 +26,31 @@ export function openAnalysisQueue() {
 export async function dispatchAnalysisOutbox(queue) {
   // Discover account IDs first. All run queries and updates are owner-scoped.
   for await (const { _id: userId } of User.find().select('_id').lean().cursor()) {
-    const runs = AnalysisRun.find({ userId, status: { $in: activeStatuses } }).select('videoId delivery').lean();
-    for await (const run of runs.cursor()) {
-      const jobId = analysisJobId(run._id, run.delivery);
-      if (await queue.getJob(jobId)) continue;
-      const key = { userId, videoId: run.videoId };
-      try {
-        await withAnalysisLease(key, async (verify) => {
-          await availableVideo(key);
-          if (!await AnalysisRun.exists({ ...key, _id: run._id, delivery: run.delivery,
-            status: { $in: activeStatuses } })) return;
-          await verify();
-          await queue.add('analysis', { runId: String(run._id), userId: String(userId),
-            videoId: String(run.videoId), delivery: run.delivery }, {
-            jobId, attempts: analysisAttempts, backoff: { type: 'exponential', delay: 1000 },
-            removeOnComplete: { age: 3600, count: 100 }, removeOnFail: { age: 3600, count: 100 },
-          });
-        });
-      } catch (error) {
-        if (![404, 409].includes(error.status)) throw error;
-      }
-    }
+    try {
+      await withAccount(userId,'dispatch', async () => {
+        const runs = AnalysisRun.find({ userId, status: { $in: activeStatuses } }).select('videoId delivery').lean();
+        for await (const run of runs.cursor()) {
+          const jobId = analysisJobId(run._id, run.delivery);
+          if (await queue.getJob(jobId)) continue;
+          const key = { userId, videoId: run.videoId };
+          try {
+            await withAnalysisLease(key, async (verify) => {
+              await availableVideo(key);
+              if (!await AnalysisRun.exists({ ...key, _id: run._id, delivery: run.delivery,
+                status: { $in: activeStatuses } })) return;
+              await verify();
+              await queue.add('analysis', { runId: String(run._id), userId: String(userId),
+                videoId: String(run.videoId), delivery: run.delivery }, {
+                jobId, attempts: analysisAttempts, backoff: { type: 'exponential', delay: 1000 },
+                removeOnComplete: { age: 3600, count: 100 }, removeOnFail: { age: 3600, count: 100 },
+              });
+            });
+          } catch (error) {
+            if (![404, 409].includes(error.status)) throw error;
+          }
+        }
+      });
+    } catch (error) { if (error.code !== 'ACCOUNT_UNAVAILABLE') throw error; }
   }
 }
 

@@ -1,0 +1,16 @@
+/* Profile Picture Crop Dialog */
+
+.avatar-crop-dialog { width:min(30rem,94vw); max-height:92dvh; overflow:auto; display:grid; gap:1rem }
+.avatar-crop-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem }
+.avatar-crop-head h2 { margin:0; font-size:1.15rem; font-weight:650 }
+.avatar-crop-desc { margin:0!important; font-size:.86rem; color:var(--muted) }
+
+.avatar-crop-stage { position:relative; width:100%; height:min(20rem,52dvh); border-radius:var(--radius); overflow:hidden; border:var(--line); background:#111 }
+.avatar-crop-controls { display:grid; gap:.75rem }
+.avatar-crop-zoom { display:grid; gap:.32rem }
+.avatar-crop-zoom span { display:flex; justify-content:space-between; font-size:.8rem; color:var(--muted) }
+.avatar-crop-zoom input[type=range] { width:100%; accent-color:var(--accent) }
+
+.avatar-crop-tools { display:flex; align-items:center; justify-content:space-between; gap:.6rem; flex-wrap:wrap }
+.avatar-crop-tool-group { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap }
+.avatar-crop-actions { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; flex-wrap:wrap; border-top:var(--line); padding-top:.85rem }

@@ -4,7 +4,13 @@ import { env } from '../config/env.js';
 const requestMs = 15_000;
 const maxBytes = 64 * 1024 * 1024;
 const jobIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
-const stageMs = { transcribe: 60 * 60_000, scenes: 15 * 60_000, signals: 15 * 60_000, score: 5 * 60_000 };
+const stageMs = {
+  transcribe: 60 * 60_000,
+  scenes: 15 * 60_000,
+  signals: 15 * 60_000,
+  vision: 10 * 60_000,
+  score: 15 * 60_000,
+};
 
 export class EngineError extends Error {
   constructor(message, disposition) {
@@ -15,8 +21,9 @@ export class EngineError extends Error {
 
 export function createEngineClient({ fetchImpl = fetch, interval = 1000, budgets = stageMs } = {}) {
   const url = new URL(env.aiEngineUrl);
-  async function request(endpoint, { method = 'GET', body, signal }) {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(requestMs)]);
+  async function request(endpoint, { method = 'GET', body, signal, timeoutMs = requestMs }) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const response = await fetchImpl(new URL(endpoint, url), {
       method, body, signal: deadline, redirect: 'error',
       headers: body ? { 'Content-Type': 'application/json' } : {},
@@ -40,6 +47,9 @@ export function createEngineClient({ fetchImpl = fetch, interval = 1000, budgets
   }
 
   return {
+    async health(signal) {
+      return request('/v1/health', { signal, timeoutMs: 8000 });
+    },
     async submit(payload, signal) {
       const body = JSON.stringify(payload);
       if (Buffer.byteLength(body) > maxBytes) throw new EngineError('AI engine request exceeds size limit', 'rejected');
@@ -61,7 +71,7 @@ export function createEngineClient({ fetchImpl = fetch, interval = 1000, budgets
             case 'completed':
               if (response.result == null) throw new EngineError('AI engine completed without a result', 'failed');
               return response.result;
-            case 'failed': throw new EngineError('AI engine stage failed', 'failed');
+            case 'failed': throw new EngineError(response.error || 'AI engine stage failed', 'failed');
             case 'cancelled': throw new EngineError('AI engine stage was cancelled', 'unknown');
             case 'queued':
             case 'running': await pause(interval, undefined, { signal: polling }); break;

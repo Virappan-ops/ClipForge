@@ -17,7 +17,7 @@ export async function exportPart(userId,shortId,part,input,res) {
   switch (part) {
     case 'manifest': return res.json({files:packageFiles,copies});
     case 'metadata.json': return res.attachment(part).json(metadata);
-    case 'video.mp4': return res.attachment(part).type('video/mp4').sendFile(file);
+    case 'video.mp4': return res.attachment(part).type('video/mp4').sendFile(file, { dotfiles: 'allow' });
     case 'thumbnail.png': {
       const abort = new AbortController();
       const cancel = () => abort.abort();

@@ -1,19 +1,26 @@
+import { withAccount } from '../../services/accountLifecycle.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { rateLimit } from 'express-rate-limit';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { env } from '../../config/env.js';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { Post, SocialAccount } from '../../models/social.js';
 import { HttpError } from '../../utils/httpError.js';
 import { beginOAuth, consumeOAuth, cookieName, cookieOptions } from './youtube.oauth.js';
 import { tokenCrypto } from './tokenCrypto.js';
-import { accessToken, audit, changeInput, connectAccount, connectedAccount, disconnectAccount, missing, ownerKey,
-  publicPost, queuePrivate, queueVisibility, retryPrivateUpload, sourceForPublish, uploadInput, upgradeAnalytics } from './publish.service.js';
+import { accessToken, audit, batchQueuePrivate, batchScheduleInput, cancelQueuedPost, changeInput, connectAccount, connectedAccount, disconnectAccount, missing, ownerKey,
+  publicPost, publishReadiness, queuePrivate, queueVisibility, rescheduleQueuedPost, retryPrivateUpload, sourceForPublish, updateQueuedPostInput, uploadInput, upgradeAnalytics } from './publish.service.js';
 import { createYouTube, unknown } from './youtube.publisher.js';
 import { exportPart, packageFiles, packageInput } from './exportPackage.js';
 
 export const socialRouter = Router();
-const limiter = rateLimit({windowMs:60000,limit:90,standardHeaders:'draft-8',legacyHeaders:false});
+const limiter = createRateLimiter({
+  windowMs: 60000,
+  limit: 90,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyMode: 'user-or-ip',
+});
 function parse(schema,body) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new HttpError(400,'INVALID_INPUT','Check the Social Hub form and confirmations');
@@ -37,7 +44,7 @@ socialRouter.get('/callback/youtube',limiter,async (req,res) => {
       target.searchParams.set('connection','denied');
     } else {
       const connect = state.analytics ? upgradeAnalytics : connectAccount;
-      await connect(state.userId,{...state,code:req.query.code});
+      await withAccount(state.userId,'oauth',()=>connect(state.userId,{...state,code:req.query.code}));
       target.searchParams.set('connection','connected');
     }
   } catch { target.searchParams.set('connection','failed'); }
@@ -78,9 +85,23 @@ socialRouter.get('/shorts/:id/preflight',async (req,res) => {
   const {attribution} = await sourceForPublish(req.user._id,req.params.id);
   res.json({attribution});
 });
+socialRouter.get('/shorts/:id/readiness',async (req,res) => {
+  res.json(await publishReadiness(req.user._id,req.params.id));
+});
 socialRouter.post('/posts',async (req,res) => {
   const post = await queuePrivate(req.user._id,parse(uploadInput,req.body));
   res.status(202).json({post:publicPost(post)});
+});
+socialRouter.post('/posts/batch',async (req,res) => {
+  res.status(202).json(await batchQueuePrivate(req.user._id,parse(batchScheduleInput,req.body)));
+});
+socialRouter.patch('/posts/:id',async (req,res) => {
+  const post = await rescheduleQueuedPost(req.user._id,req.params.id,parse(updateQueuedPostInput,req.body));
+  res.json({post:publicPost(post)});
+});
+socialRouter.post('/posts/:id/cancel',async (req,res) => {
+  const post = await cancelQueuedPost(req.user._id,req.params.id);
+  res.json({post:publicPost(post)});
 });
 socialRouter.post('/posts/:id/retry',async (req,res) => {
   const post = await retryPrivateUpload(req.user._id,req.params.id);

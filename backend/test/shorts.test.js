@@ -19,7 +19,7 @@ const { AnalysisRun, SignalSet, Transcript, Video, Moment } = await import('../s
 const { mediaRoot } = await import('../src/modules/videos/videos.storage.js');
 const { User } = await import('../src/models/user.js');
 const { BrandKit } = await import('../src/models/brand.js');
-const { Short, Edit } = await import('../src/models/shorts.js');
+const { Short, Edit, migrateShortMomentIndex, recoverStaleShortMigrationLock, assertShortIndexReady } = await import('../src/models/shorts.js');
 const { shortEdl } = await import('../src/modules/shorts/edl.js');
 const { dispatchRenders, processRender } = await import('../src/jobs/renderWorker.js');
 const { originalPath, attemptPath, renderArguments, renderMedia, verifyOutput } = await import('../src/modules/shorts/shorts.media.js');
@@ -438,6 +438,11 @@ test('FFmpeg uses bounded original inputs, CPU layouts and normalized trimmed au
     }
   }
   assert.throws(() => renderArguments('s',commandEdl({ end: 6 }),metadata,'o'),/timeline/);
+  assert.throws(
+    () => renderArguments('s', shortEdl({ videoId: 'a'.repeat(24), momentId: 'b'.repeat(24), start: 0, end: 5.1, layout: 'gameplay_full' }, 5.2),
+      { format: { duration: '5.2' }, streams: [{ codec_type: 'video', index: 0, duration: '5.0' }] }, 'o'),
+    /timeline/,
+  );
 });
 
 test('source and destination validation reject traversal, derived files and escaping directories', async () => {
@@ -559,5 +564,367 @@ test('render worker rejects a foreign-owned Moment before rendering canonical an
       { message: 'EDL ownership: missing owned Edit or Moment' }, format);
     assert.equal(render.mock.callCount(), 0, format);
   }
+});
+
+test('editor export supports optional brandKitId snapshot alongside captions without disturbing unbranded shorts', async () => {
+  const { createTemplateState, BRAND_TEMPLATES } = await import('../../shared/brandTemplates.mjs');
+  const { auth, foreign, url } = await fixture();
+  const { body: { short } } = await request(app).post(url).set(auth).send({}).expect(201);
+  const endpoint = '/api/edits/' + short.editId;
+
+  const chosenTpl = BRAND_TEMPLATES.find(t => t.id === 'bold-statement') ?? BRAND_TEMPLATES[0];
+  const tpl = createTemplateState(chosenTpl);
+  tpl.content[chosenTpl.supportedFields[0]] = 'EDL BRAND TEST';
+  const { execFileSync: runSync } = await import('node:child_process');
+  const logoBytes = runSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x64', '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'], { windowsHide: true });
+  const kit = await BrandKit.create({
+    userId: owner._id, name: 'Editor Kit', colors: ['#2244EE'],
+    watermark: { pos: 'top-left', opacity: 0.7, scale: 0.14 },
+    hasLogo: true, logoPng: logoBytes,
+    template: tpl,
+  });
+  const wmKit = await BrandKit.create({
+    userId: owner._id, name: 'Separate Watermark Kit', colors: ['#11AA44'],
+    watermark: { pos: 'bottom-right', opacity: 0.6, scale: 0.16 },
+    hasLogo: true, logoPng: logoBytes,
+  });
+  const foreignKit = await BrandKit.create({
+    userId: outsider._id, name: 'Foreign Kit', colors: ['#991111'],
+    watermark: { pos: 'top-right', opacity: 0.5, scale: 0.15 },
+    template: tpl,
+  });
+
+  const { body: { edl } } = await request(app).get(endpoint).set(auth).expect(200);
+  await request(app).put(endpoint).set(auth).set('If-Match', '"1"')
+    .send({ edl: { ...edl, brandKitId: foreignKit.id } }).expect(200);
+  await request(app).post(endpoint + '/render').set(auth).set('If-Match', '"2"').send({}).expect(404);
+  await request(app).post(endpoint + '/render').set(foreign).set('If-Match', '"2"').send({}).expect(404);
+
+  // Explicit watermark OFF (watermarkKitId omitted) must stay OFF even when BrandKit has a logo
+  await request(app).put(endpoint).set(auth).set('If-Match', '"2"')
+    .send({ edl: { ...edl, brandKitId: kit.id } }).expect(200);
+  const accepted = (await request(app).post(endpoint + '/render').set(auth).set('If-Match', '"3"').send({}).expect(202)).body;
+  assert.equal(accepted.status, 'approved');
+
+  const row = await Short.findOne({ _id: short.id, userId: owner._id }).select('+renderWatermark').lean();
+  assert.equal(String(row.brandKitId), kit.id);
+  assert.equal(row.renderWatermark, undefined);
+  assert.equal(row.brandSnapshot.template.content[chosenTpl.supportedFields[0]], 'EDL BRAND TEST');
+
+  let receivedSnapshot = null;
+  let receivedWatermark = 'unset';
+  await processRender({ data: { shortId: short.id, userId: owner._id, delivery: accepted.delivery, attempt: accepted.attempt } }, {
+    paths,
+    render: async (_video, _edl, destination, _sig, opts) => {
+      receivedSnapshot = opts.brandSnapshot;
+      receivedWatermark = opts.watermark;
+      await writeFile(destination, 'rendered-branded-short');
+    },
+  });
+  assert.equal(receivedSnapshot.template.templateId, chosenTpl.id);
+  assert.equal(receivedWatermark, undefined);
+  assert.equal((await Short.findOne({ _id: short.id })).status, 'ready');
+
+  // Explicit separate watermarkKitId + brandKitId keeps both independent
+  const { body: { short: short2 } } = await request(app).post((await fixture()).url).set(auth).send({}).expect(201);
+  const endpoint2 = '/api/edits/' + short2.editId;
+  const { body: { edl: edl2 } } = await request(app).get(endpoint2).set(auth).expect(200);
+  await request(app).put(endpoint2).set(auth).set('If-Match', '"1"')
+    .send({ edl: { ...edl2, brandKitId: kit.id, watermarkKitId: wmKit.id } }).expect(200);
+  await request(app).post(endpoint2 + '/render').set(auth).set('If-Match', '"2"').send({}).expect(202);
+  const row2 = await Short.findOne({ _id: short2.id, userId: owner._id }).select('+renderWatermark').lean();
+  assert.equal(String(row2.brandKitId), kit.id);
+  assert.equal(String(row2.renderWatermark.kitId), wmKit.id);
+});
+
+test('migrateShortMomentIndex recovers safely from crashes at every stage, validates guard definitions and blocks unmigrated writes', async () => {
+  const migDb = 'clipforge_mig_' + randomUUID().replaceAll('-', '');
+  const conn = await mongoose.createConnection('mongodb://127.0.0.1:27017/' + migDb, { serverSelectionTimeoutMS: 3000 }).asPromise();
+  const lockKey = (col) => 'short_moment_index:' + col.namespace;
+
+  // Helper simulating a hard crash mid-migration: skips lock cleanup in finally and backdates leaseUntil cleanly.
+  async function simulateCrashAtStage(col, locks, crashStage) {
+    let lockDoc = null;
+    const origDeleteOne = locks.deleteOne.bind(locks);
+    locks.deleteOne = async () => ({ deletedCount: 0 });
+    try {
+      await assert.rejects(
+        migrateShortMomentIndex({
+          collection: col,
+          migrationsCollection: locks,
+          stepHook: async (stage) => {
+            if (stage === crashStage) {
+              lockDoc = await locks.findOne({ _id: lockKey(col) });
+              await locks.updateOne({ _id: lockKey(col) }, { $set: { leaseUntil: new Date(Date.now() - 5000) } });
+              throw new Error('SIMULATED_CRASH_' + stage);
+            }
+          },
+        }),
+        /SIMULATED_CRASH_/,
+      );
+    } finally {
+      locks.deleteOne = origDeleteOne;
+    }
+    return lockDoc.token;
+  }
+
+  try {
+    // 1. Crash recovery matrix across all 4 stages WITHOUT manually deleting the lock
+    for (const stage of ['before_guard', 'after_guard', 'after_drop_legacy', 'after_create_target']) {
+      const col = conn.db.collection('shorts_' + stage);
+      const locks = conn.db.collection('migrations_' + stage);
+      await col.createIndex({ userId: 1, momentId: 1 }, { unique: true, partialFilterExpression: { delivery: { $exists: true } }, name: 'userId_1_momentId_1' });
+      await col.createIndex({ createdAt: -1 }, { name: 'custom_keep_idx' });
+
+      const uid = new mongoose.Types.ObjectId();
+      const mid = new mongoose.Types.ObjectId();
+      await col.insertOne({ userId: uid, momentId: mid, delivery: 1 });
+      await col.insertOne({ userId: uid, renderKind: 'brand', delivery: 1 });
+      await assert.rejects(col.insertOne({ userId: uid, renderKind: 'brand', delivery: 1 }), e => e.code === 11000);
+
+      const staleToken = await simulateCrashAtStage(col, locks, stage);
+
+      // Even after after_drop_legacy, the shadow guard MUST continue rejecting duplicate moment-backed Shorts!
+      await assert.rejects(col.insertOne({ userId: uid, momentId: mid, delivery: 1 }), e => e.code === 11000, `${stage} continuous uniqueness`);
+
+      // Automatic migration must fail closed rather than stealing an occupied stale lock, and write readiness rejects
+      await assert.rejects(migrateShortMomentIndex({ collection: col, migrationsCollection: locks }), /offline recovery/);
+      await assert.rejects(assertShortIndexReady({ collection: col, migrationsCollection: locks }), e => e.code === 'INDEX_MIGRATION_REQUIRED');
+
+      // Guarded offline recovery refuses without stop confirmation or matching token
+      await assert.rejects(recoverStaleShortMigrationLock({ collection: col, migrationsCollection: locks, expectedToken: staleToken, confirmExecutorsStopped: false }), /stopped/);
+      await assert.rejects(recoverStaleShortMigrationLock({ collection: col, migrationsCollection: locks, expectedToken: 'wrong-token', confirmExecutorsStopped: true }), /No matching/);
+
+      const recovered = await recoverStaleShortMigrationLock({ collection: col, migrationsCollection: locks, expectedToken: staleToken, confirmExecutorsStopped: true });
+      assert.ok(['migrated', 'unchanged'].includes(recovered.status), `${stage} recovered=${recovered.status}`);
+      assert.equal((await migrateShortMomentIndex({ collection: col, migrationsCollection: locks })).status, 'unchanged');
+      await assertShortIndexReady({ collection: col, migrationsCollection: locks });
+
+      const idxs = await col.indexes();
+      assert.ok(idxs.some(i => i.name === 'custom_keep_idx'), `${stage} preserved unrelated index`);
+      assert.ok(!idxs.some(i => i.name === 'userId_1_momentId_1_v2_guard'), `${stage} cleaned guard`);
+      const upgraded = idxs.find(i => i.name === 'userId_1_momentId_1');
+      assert.equal(upgraded.unique, true);
+      assert.deepEqual(upgraded.partialFilterExpression, { delivery: { $exists: true }, momentId: { $type: 'objectId' } });
+
+      // Multiple brand renders without momentId now succeed; duplicate moment-backed Short still fails E11000
+      await col.insertOne({ userId: uid, renderKind: 'brand', delivery: 1 });
+      assert.equal(await col.countDocuments({ userId: uid, renderKind: 'brand' }), 2);
+      await assert.rejects(col.insertOne({ userId: uid, momentId: mid, delivery: 1 }), e => e.code === 11000);
+    }
+
+    // 2. Concurrent startup attempts: second caller fails safely while first holds active lock
+    const concCol = conn.db.collection('shorts_concurrent');
+    const concLocks = conn.db.collection('migrations_concurrent');
+    await concCol.createIndex({ userId: 1, momentId: 1 }, { unique: true, partialFilterExpression: { delivery: { $exists: true } }, name: 'userId_1_momentId_1' });
+    const paused = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const first = migrateShortMomentIndex({
+      collection: concCol,
+      migrationsCollection: concLocks,
+      stepHook: async (s) => {
+        if (s === 'after_guard') {
+          paused.resolve();
+          await resume.promise;
+        }
+      },
+    });
+    await paused.promise;
+    await assert.rejects(migrateShortMomentIndex({ collection: concCol, migrationsCollection: concLocks }), /already in progress/);
+    resume.resolve();
+    assert.equal((await first).status, 'migrated');
+    await assertShortIndexReady({ collection: concCol, migrationsCollection: concLocks });
+
+    // 3. Incorrect shadow guard definition is replaced safely before legacy index is touched; failure preserves legacy
+    const badGuardCol = conn.db.collection('shorts_bad_guard');
+    const badGuardLocks = conn.db.collection('migrations_bad_guard');
+    await badGuardCol.createIndex({ userId: 1, momentId: 1 }, { unique: true, partialFilterExpression: { delivery: { $exists: true } }, name: 'userId_1_momentId_1' });
+    await badGuardCol.createIndex({ momentId: 1, userId: 1 }, { name: 'userId_1_momentId_1_v2_guard' }); // non-unique corrupted guard!
+    await assert.rejects(assertShortIndexReady({ collection: badGuardCol, migrationsCollection: badGuardLocks }), e => e.code === 'INDEX_MIGRATION_REQUIRED');
+    assert.equal((await migrateShortMomentIndex({ collection: badGuardCol, migrationsCollection: badGuardLocks })).status, 'migrated');
+    await assertShortIndexReady({ collection: badGuardCol, migrationsCollection: badGuardLocks });
+
+    // 4. Production admission & worker paths block cleanly when Short collection index is unverified/locked
+    const { auth, url } = await fixture();
+    const realLocks = Short.collection.conn.db.collection('migrations');
+    await realLocks.insertOne({ _id: lockKey(Short.collection), token: randomUUID(), leaseUntil: new Date(Date.now() + 60000) });
+    try {
+      await request(app).post(url).set(auth).send({}).expect(503);
+    } finally {
+      await realLocks.deleteOne({ _id: lockKey(Short.collection) });
+    }
+    await request(app).post(url).set(auth).send({}).expect(201);
+  } finally {
+    await conn.dropDatabase().catch(() => {});
+    await conn.close();
+  }
+});
+
+test('splitting a landscape clip without removing footage preserves branded framing and edge markers', async () => {
+  const { execFileSync: ffSync } = await import('node:child_process');
+  const { createTemplateState, BRAND_TEMPLATES } = await import('../../shared/brandTemplates.mjs');
+  const splitTpl = createTemplateState(BRAND_TEMPLATES.find(t => t.id === 'split-canvas'));
+  splitTpl.visibility = Object.fromEntries(Object.keys(splitTpl.visibility).map(k => [k, false]));
+
+  const workDir = await mkdtemp(path.join(tmpdir(), 'clipforge-split-brand-'));
+  const upDir = path.join(workDir, 'uploads');
+  const renDir = path.join(workDir, 'renders');
+  await mkdir(upDir);
+  await mkdir(renDir);
+  try {
+    const src = path.join(upDir, randomUUID() + '.mp4');
+    ffSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i',
+      'color=blue:s=1280x720:r=30:d=3,drawbox=x=0:y=0:w=360:h=720:color=red@1:t=fill,drawbox=x=920:y=0:w=360:h=720:color=lime@1:t=fill',
+      '-f', 'lavfi', '-i', 'aevalsrc=0.1*sin(2*PI*440*t):c=stereo:s=48000:d=3',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src,
+    ], { windowsHide: true });
+    const vid = { _id: 'a'.repeat(24), userId: 'b'.repeat(24), filePath: src };
+    const snap = { kitName: 'Split', colors: ['#111111'], template: splitTpl };
+
+    const outUnsplit = path.join(renDir, vid.userId, 'c'.repeat(24), randomUUID() + '.mp4');
+    const outSplit = path.join(renDir, vid.userId, 'd'.repeat(24), randomUUID() + '.mp4');
+    await mkdir(path.dirname(outUnsplit), { recursive: true });
+    await mkdir(path.dirname(outSplit), { recursive: true });
+
+    const edlSingle = shortEdl({ videoId: vid._id, momentId: 'c'.repeat(24), start: 0, end: 3, layout: 'gameplay_full' }, 3);
+    const edlSplit = shortEdl({ videoId: vid._id, momentId: 'd'.repeat(24), start: 0, end: 3, layout: 'gameplay_full' }, 3);
+    const [baseItem] = edlSplit.tracks[0].items;
+    edlSplit.tracks[0].items = [
+      { ...baseItem, id: 'p1', start: 0, duration: 1.5, in: 0, out: 1.5 },
+      { ...baseItem, id: 'p2', start: 1.5, duration: 1.5, in: 1.5, out: 3 },
+    ];
+
+    await renderMedia(vid, edlSingle, outUnsplit, undefined, { sourceRoot: upDir, brandSnapshot: snap });
+    await renderMedia(vid, edlSplit, outSplit, undefined, { sourceRoot: upDir, brandSnapshot: snap });
+
+    const sampleRgb = (file, t) => ffSync('ffmpeg', [
+      '-v', 'error', '-ss', String(t), '-i', file, '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
+    ], { windowsHide: true, maxBuffer: 8e6 });
+
+    for (const ts of [0.5, 2.2]) {
+      const a = sampleRgb(outUnsplit, ts);
+      const b = sampleRgb(outSplit, ts);
+      const px = (buf, x, y) => [...buf.subarray((y * 1080 + x) * 3, (y * 1080 + x) * 3 + 3)];
+      // Media fills top half of split-canvas (ratio 48% -> y=250): left=red, center=blue, right=green
+      const [lr, lg] = px(b, 40, 250);
+      const [cr, , cb] = px(b, 540, 250);
+      const [rr, rg] = px(b, 1040, 250);
+      assert.ok(lr > 180 && lg < 60, `left red edge lost at t=${ts}: ${px(b, 40, 250)}`);
+      assert.ok(cb > 180 && cr < 60, `center blue lost at t=${ts}: ${px(b, 540, 250)}`);
+      assert.ok(rg > 180 && rr < 60, `right green edge lost at t=${ts}: ${px(b, 1040, 250)}`);
+      for (const [sx, sy] of [[40, 250], [540, 250], [1040, 250]]) {
+        const pa = px(a, sx, sy);
+        const pb = px(b, sx, sy);
+        assert.ok(pa.every((ch, i) => Math.abs(ch - pb[i]) <= 20), `framing drift at (${sx},${sy}) t=${ts}: ${pa} vs ${pb}`);
+      }
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('edit render cancel handles queued jobs, aborts active render cleanly, preserves ready MP4s, and allows re-export', async () => {
+  const { auth, foreign, url } = await fixture();
+  const created = await request(app).post(url).set(auth).send({}).expect(201);
+  const { id: shortId, editId } = created.body.short;
+  const editDoc = await Edit.findById(editId).lean();
+  const baseRevision = editDoc.version;
+
+  // Start export via manual editor endpoint
+  const started = await request(app).post(`/api/edits/${editId}/render`)
+    .set(auth).set('If-Match', `"${baseRevision}"`).expect(202);
+  assert.equal(started.body.status, 'approved');
+  assert.equal(started.body.delivery, 1);
+
+  // Foreign user cannot cancel (returns 404)
+  await request(app).post(`/api/edits/${editId}/render/cancel`).set('If-Match', '"1"').set(foreign).expect(404);
+
+  // Cancel while queued restores draft & lastRenderOutcome === 'cancelled' (idempotent on repeat)
+  const cancelledQueued = await request(app).post(`/api/edits/${editId}/render/cancel`).set('If-Match', '"1"').set(auth).expect(200);
+  assert.equal(cancelledQueued.body.status, 'draft');
+  assert.equal(cancelledQueued.body.stage, 'cancelled');
+  const repeatCancel = await request(app).post(`/api/edits/${editId}/render/cancel`).set('If-Match', '"1"').set(auth).expect(200);
+  assert.equal(repeatCancel.body.status, 'draft');
+
+  // Re-export -> simulate active worker process -> cancel mid-render kills child signal & cleans partial artifact
+  const reStarted = await request(app).post(`/api/edits/${editId}/render`)
+    .set(auth).set('If-Match', `"${baseRevision}"`).expect(202);
+  assert.equal(reStarted.body.delivery, 2);
+  await request(app).post(`/api/edits/${editId}/render/cancel`).set(auth).set('If-Match', '"1"').expect(409);
+  const activeRow = await Short.findById(shortId).lean();
+
+  let workerAborted = false;
+  let partialAttemptFile = '';
+  const startedRender = Promise.withResolvers();
+  const releaseWait = Promise.withResolvers();
+  const abortObserved = Promise.withResolvers();
+
+  const renderPromise = processRender(
+    { data: { shortId, userId: String(owner._id), delivery: activeRow.delivery, attempt: 1 } },
+    {
+      paths,
+      render: async (_v, _e, dest, signal) => {
+        partialAttemptFile = dest;
+        await writeFile(dest, 'partial-mp4-bytes');
+        signal.addEventListener('abort', () => {
+          workerAborted = true;
+          abortObserved.resolve();
+        }, { once: true });
+        startedRender.resolve();
+        await releaseWait.promise;
+        signal.throwIfAborted();
+      },
+    },
+  );
+
+  await startedRender.promise;
+  const cancelling = await request(app).post(`/api/edits/${editId}/render/cancel`).set('If-Match', '"2"').set(auth);
+  assert.ok([200, 202].includes(cancelling.status));
+  await abortObserved.promise;
+  // Losing the BullMQ record does not prove that the encoder has exited.
+  await dispatchRenders({ getJobState: async () => 'unknown', add: async () => {} });
+  const waiting = await Short.findOne({ _id: shortId, userId: owner._id }).lean();
+  assert.equal(waiting.status, 'cancelling');
+  assert.ok(waiting.renderLeaseToken);
+  await access(partialAttemptFile);
+  releaseWait.resolve();
+  await renderPromise.catch(() => {});
+
+  assert.equal(workerAborted, true);
+  await assert.rejects(access(partialAttemptFile), { code: 'ENOENT' });
+
+  const afterActiveCancel = await Short.findById(shortId).lean();
+  assert.equal(afterActiveCancel.status, 'draft');
+  assert.equal(afterActiveCancel.lastRenderOutcome, 'cancelled');
+  assert.equal(afterActiveCancel.attemptToken, undefined);
+
+  // Re-export once more and allow it to reach 'ready' -> cancel afterwards MUST preserve 'ready' MP4
+  const thirdStart = await request(app).post(`/api/edits/${editId}/render`)
+    .set(auth).set('If-Match', `"${baseRevision}"`).expect(202);
+  assert.equal(thirdStart.body.delivery, 3);
+
+  let readyPath = '';
+  await processRender(
+    { data: { shortId, userId: String(owner._id), delivery: 3, attempt: 1 } },
+    {
+      paths,
+      render: async (_v, _e, dest) => {
+        readyPath = dest;
+        await writeFile(dest, 'valid-final-mp4');
+      },
+    },
+  );
+  const cancelReady = await request(app).post(`/api/edits/${editId}/render/cancel`).set('If-Match', '"3"').set(auth).expect(200);
+  assert.equal(cancelReady.body.status, 'ready');
+  await access(readyPath);
+});
+
+test('editor cancellation cannot restore a gallery approval to draft', async () => {
+  const { auth, url } = await fixture();
+  const { id, editId } = (await request(app).post(url).set(auth).send({}).expect(201)).body.short;
+  await request(app).post('/api/shorts/'+id+'/approve').set(auth).send({delivery:0}).expect(200);
+  await request(app).post('/api/edits/'+editId+'/render/cancel').set(auth).set('If-Match','"1"').expect(409);
+  assert.equal((await Short.findOne({_id:id,userId:owner.id})).status,'approved');
 });
 

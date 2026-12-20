@@ -21,27 +21,36 @@ def gpu_memory():
 async def probe(provider, authorized=True):
     names = []
     status = "unconfigured"
+    reachable = False
     if authorized:
         try:
             async with asyncio.timeout(4):
                 names = await provider.inventory()
+            reachable = True
             configured = list(provider.models.values())
             if any(configured):
                 status = "available" if all(m and m.removeprefix("models/") in names
                                             for m in configured) else "unavailable"
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError):
             status = "unavailable" if any(provider.models.values()) else "unconfigured"
-    return ProviderHealth(status=status, availableModels=names, configuredModels=provider.models)
+    return ProviderHealth(status=status, availableModels=names, configuredModels=provider.models), reachable
 
 
 async def health(router):
-    ollama, gemini, memory = await asyncio.gather(
+    (ollama, ollama_reachable), (gemini, _), memory = await asyncio.gather(
         probe(router.ollama), probe(router.gemini, bool(router.gemini.key)),
         asyncio.to_thread(gpu_memory))
-    if ollama.status == "available":
-        try:
-            if await router.ollama.gpu_lock.command("status") != "idle":
-                ollama.status = "unavailable"
-        except ProviderError:
-            ollama.status = "unavailable"
-    return Health(providers={"ollama": ollama, "gemini": gemini}, gpuMemoryMiB=memory)
+    try:
+        gpu_lock_status = await router.ollama.gpu_lock.command("status")
+    except ProviderError:
+        gpu_lock_status = "unavailable"
+    if gpu_lock_status not in ("idle", "busy", "recovery_required", "unavailable"):
+        gpu_lock_status = "unavailable"
+    if ollama.status == "available" and gpu_lock_status != "idle":
+        ollama.status = "unavailable"
+    return Health(
+        providers={"ollama": ollama, "gemini": gemini},
+        gpuMemoryMiB=memory,
+        gpuLock=gpu_lock_status,
+        ollamaReachable=ollama_reachable,
+    )

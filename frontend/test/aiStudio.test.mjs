@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisIsActive, nextTranscriptPage, runPollInterval, seekVideo } from '../src/hooks/useAiStudio.js';
+import { analysisIsActive, buildAnalysisPayload, nextTranscriptPage, runPollInterval, seekVideo } from '../src/hooks/useAiStudio.js';
 import { createAiStudioApi } from '../src/services/aiStudio.js';
 
 const { AbortController, ReadableStream, Response } = globalThis;
@@ -110,4 +110,95 @@ test('AI Studio surfaces backend errors instead of treating them as empty result
     { error: { message: 'Video deletion is in progress' } }, { status: 409 },
   ) });
   await assert.rejects(api.start('v', 'fake', {}), /Video deletion is in progress/);
+});
+
+test('AI Studio queries capabilities and builds standard vs enhanced payloads safely', async () => {
+  const api = createAiStudioApi({
+    fetchImpl: async (url, init) => {
+      assert.equal(url.pathname, '/api/analysis/capabilities');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.headers.Authorization, 'Bearer fake');
+      return Response.json({
+        enhancedAvailable: true,
+        capabilities: { vision: { available: true }, rerank: { available: true } },
+      });
+    },
+  });
+  const caps = await api.capabilities('fake');
+  assert.equal(caps.enhancedAvailable, true);
+  assert.deepEqual(buildAnalysisPayload({ mode: 'standard', stage: '' }), { mode: 'standard' });
+  assert.deepEqual(buildAnalysisPayload({ mode: 'standard', stage: 'vision' }), { mode: 'standard' });
+  assert.deepEqual(buildAnalysisPayload({ mode: 'gemini' }), { mode: 'enhanced', provider: 'gemini' });
+  assert.deepEqual(buildAnalysisPayload({ mode: 'enhanced', stage: '' }), { mode: 'enhanced', provider: 'ollama' });
+  assert.deepEqual(buildAnalysisPayload({ mode: 'enhanced', stage: 'vision' }), { mode: 'enhanced', provider: 'ollama', stages: ['vision'] });
+});
+
+test('ManualEditButton eligibility and AnalysisProgress Gemini status SSR-render safely', async () => {
+  const { fileURLToPath, URL } = await import('node:url');
+  const { createServer } = await import('vite');
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+
+  const vite = await createServer({
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    configFile: false,
+    server: { middlewareMode: true, watch: null, ws: false },
+    optimizeDeps: { noDiscovery: true },
+    appType: 'custom',
+  });
+  try {
+    const { isManualEditEligible } = await vite.ssrLoadModule('/src/components/shorts/ManualEditButton.jsx');
+    const { default: AnalysisProgress } = await vite.ssrLoadModule('/src/components/ai-studio/AnalysisProgress.jsx');
+    const h = 'a'.repeat(64);
+    const eligibleVideo = {
+      _id: 'v1', status: 'uploaded', proxyPath: '/p.mp4', audioPath: '/a.wav',
+      ingest: { source: { sha256: h }, thumbnailHash: h, proxyHash: h, audioHash: h },
+    };
+    assert.equal(isManualEditEligible(eligibleVideo, true), true);
+    assert.equal(isManualEditEligible(eligibleVideo, false), false);
+    assert.equal(isManualEditEligible({ ...eligibleVideo, status: 'deleting' }, true), false);
+    assert.equal(isManualEditEligible({ ...eligibleVideo, proxyPath: '' }, true), false);
+    assert.equal(isManualEditEligible({ ...eligibleVideo, ingest: { source: { sha256: h }, proxyHash: h } }, true), false);
+
+    const html = renderToStaticMarkup(createElement(AnalysisProgress, {
+      run: {
+        id: 'run1',
+        status: 'completed',
+        mode: 'enhanced',
+        provider: 'gemini',
+        stages: [
+          { name: 'vision', status: 'failed', error: 'Gemini HTTP 503: provider temporarily unavailable' },
+          { name: 'score', status: 'completed' },
+          { name: 'rerank', status: 'unavailable', error: 'Gemini HTTP 503: provider temporarily unavailable' },
+        ],
+      },
+      active: false,
+      ready: true,
+      loading: false,
+      mutation: {},
+      start: () => {},
+      capabilities: {
+        enhancedAvailable: false,
+        gemini: { status: 'available', model: 'gemini-3.5-flash', configuredModels: { model: 'gemini-3.5-flash' } },
+        capabilities: { vision: { status: 'unavailable' }, rerank: { status: 'unavailable' } },
+      },
+    }));
+    assert.match(html, /Enhanced — Gemini Cloud/);
+    assert.match(html, /Gemini HTTP 503: provider temporarily unavailable/);
+    assert.match(html, /Deterministic baseline preserved/);
+    const props = {ready:true,active:false,loading:false,mutation:{},start:()=>{},capabilities:{
+      defaultProvider:'gemini',engineReachable:true,ollamaReachable:false,enhancedAvailable:false,
+      gemini:{status:'available',available:true},capabilities:{vision:{available:false},rerank:{available:false}},
+    }};
+    const unavailable = renderToStaticMarkup(createElement(AnalysisProgress,props));
+    assert.match(unavailable,/Local AI requires a compatible ClipForge installation/);
+    assert.match(unavailable,/Installing Ollama on your computer does not connect it/);
+    const available = renderToStaticMarkup(createElement(AnalysisProgress,{...props,capabilities:{
+      ...props.capabilities,ollamaReachable:true,enhancedAvailable:true,
+      capabilities:{vision:{available:true},rerank:{available:true}},
+    }}));
+    assert.doesNotMatch(available,/This server cannot reach that service/);
+  } finally {
+    await vite.close();
+  }
 });

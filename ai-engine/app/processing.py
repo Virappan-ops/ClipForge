@@ -33,7 +33,15 @@ def process_media(root, request):
 async def execute_job(router, request):
     if isinstance(request, VisionJob):
         proxy = media_path(router.root, request.paths[0], ".mp4")
-        return await label_windows(router, proxy, request.params.windows)
+        return await label_windows(
+            router,
+            proxy,
+            request.params.windows,
+            max_frames=request.params.maxFrames,
+            allow_partial=request.params.allowPartial,
+            explicit_provider=request.params.provider,
+            use_ollama_only=request.params.useOllamaOnly,
+        )
     if isinstance(request, (MediaJob, SignalJob)):
         return await asyncio.to_thread(process_media, router.root, request)
     return await router.execute(request)

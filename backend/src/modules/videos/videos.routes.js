@@ -1,19 +1,30 @@
+import { release, withAccount } from '../../services/accountLifecycle.js';
 import { Router } from 'express';
+import { uploadAdmission } from '../../middleware/resourceAdmission.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import multer from 'multer';
-import { rateLimit } from 'express-rate-limit';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { z } from 'zod';
-import { requireAuth } from '../../middleware/requireAuth.js';
+import { requireAuth, requireAuthenticatedIdentity } from '../../middleware/requireAuth.js';
 import { requireOwned } from '../../middleware/requireOwned.js';
-import { Video, PermissionRecord, VideoDeletionJournal, IngestOutbox } from '../../models/media.js';
+import { Video, PermissionRecord, VideoDeletionJournal, IngestOutbox, AnalysisRun } from '../../models/media.js';
+import { Asset, Short } from '../../models/shorts.js';
 import { AuditLog } from '../../models/operations.js';
 import { HttpError } from '../../utils/httpError.js';
 import { upload, probeVideo, removeStoredFile, removeQuarantinedFile,
   releaseActiveUpload } from './videos.storage.js';
 import { deleteVideoForUser } from './videos.delete.js';
+import { loadVideoUsageMap } from './videos.references.js';
 import { createIngestOutbox } from '../../jobs/ingestOutbox.js';
-import { requireStreamAuth, streamVideoProxy } from './videos.stream.js';
+import {
+  issuePlaybackTicket,
+  playbackTicketBody,
+  renewPlaybackTicket,
+  revokePlaybackTicket,
+} from './videos.playback.js';
+import { requireStreamAuth, streamVideoProxy, streamVideoThumbnail } from './videos.stream.js';
+import { getVideoFilmstrip, getVideoWaveform } from './videos.timelineMedia.js';
 import { canonicalYouTubeUrl } from '../../../../scripts/t20-downloader/protocol.mjs';
 import { downloadUrlVideo, urlImportEnabled } from './videos.import.js';
 
@@ -23,6 +34,34 @@ const videoRouter = Router();
 const removeQuarantine = unlinkFile ? (filePath, operationId) =>
   removeQuarantinedFile(filePath, operationId, { unlinkFile }) : removeQuarantinedFile;
 videoRouter.get('/:id/stream', requireStreamAuth, requireOwned(Video), streamVideoProxy);
+const ticketOperation = handler => [requireAuthenticatedIdentity, requireOwned(Video), async (req, res) => {
+  const result = await withAccount(req.user.id, 'playback-ticket', () => handler(req, res));
+  if (res.destroyed) return;
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  if (result === undefined) res.status(204).end();
+  else res.json(result);
+}];
+videoRouter.post('/:id/stream-ticket', ticketOperation(async (request, response) => {
+  const video = response.locals.resource;
+  if (video.status === 'deleting' || await VideoDeletionJournal.exists({ userId: request.user._id, videoId: video._id })) {
+    throw new HttpError(409, 'DELETE_IN_PROGRESS', 'Video deletion is in progress');
+  }
+  if (!video.proxyPath || !video.ingest?.proxyHash) {
+    throw new HttpError(404, 'NOT_FOUND', 'Resource not found');
+  }
+  return issuePlaybackTicket(request.user._id, video._id, request.authenticatedSessionVersion, { sessionId: request.authenticatedSessionId });
+}));
+
+videoRouter.post('/:id/stream-ticket/renew', ticketOperation(async (request, response) => {
+  const { ticket } = parse(playbackTicketBody, request.body);
+  return renewPlaybackTicket(ticket, request.user._id, response.locals.resource._id, request.authenticatedSessionVersion, { sessionId: request.authenticatedSessionId });
+}));
+
+videoRouter.post('/:id/stream-ticket/revoke', ticketOperation(async (request, response) => {
+  const { ticket } = parse(playbackTicketBody, request.body);
+  await revokePlaybackTicket(ticket, request.user._id, response.locals.resource._id, request.authenticatedSessionId);
+}));
+
 videoRouter.use(requireAuth);
 
 const permissionFields = z.object({
@@ -40,8 +79,8 @@ const importFields = uploadFields.extend({
   sourceUrl: z.string().max(2048),
   attested: z.literal(true),
 });
-const importLimiter = rateLimit({ windowMs: 60_000, limit: 3,
-  keyGenerator: (request) => String(request.user._id),
+const importLimiter = createRateLimiter({ windowMs: 60_000, limit: 3,
+  keyMode: 'user',
   handler: (_request, _response, next) => next(new HttpError(429, 'IMPORT_RATE_LIMIT', 'Too many URL import requests.')),
 });
 let importing = false;
@@ -54,6 +93,7 @@ const listFields = z.object({
   game: z.string().trim().max(100).optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
+  includeUsage: z.enum(['0', '1']).optional(),
 }).strict();
 
 function parse(schema, value) {
@@ -75,12 +115,56 @@ videoRouter.get('/', async (request, response) => {
     if (input.from) filter.createdAt.$gte = new Date(`${input.from}T00:00:00.000Z`);
     if (input.to) filter.createdAt.$lt = new Date(Date.parse(`${input.to}T00:00:00.000Z`) + 86400000);
   }
-  const [videos, total, usage] = await Promise.all([
+  const [videos, total, usage, assetUsage] = await Promise.all([
     Video.find(filter).sort({ createdAt: -1 }).skip((input.page - 1) * input.limit).limit(input.limit).lean(),
     Video.countDocuments(filter),
     Video.aggregate([{ $match: { userId: request.user._id } }, { $group: { _id: null, bytes: { $sum: '$meta.size' } } }]),
+    Asset.aggregate([{ $match: { userId: request.user._id, status: { $ne: 'deleting' } } },
+      { $group: { _id: null, bytes: { $sum: { $add: [{ $ifNull: ['$meta.size', 0] }, { $ifNull: ['$meta.waveSize', 0] }] } } } }]),
   ]);
-  response.json({ videos, page: input.page, limit: input.limit, total, storageBytes: usage[0]?.bytes || 0 });
+  const videoObjectIds = videos.map((v) => v._id);
+  const [shortCounts, latestRuns] = videoObjectIds.length
+    ? await Promise.all([
+      Short.aggregate([
+        { $match: { userId: request.user._id, videoId: { $in: videoObjectIds }, renderKind: { $ne: 'brand' }, delivery: { $exists: true } } },
+        { $group: { _id: '$videoId', shortsCount: { $sum: 1 }, readyShortsCount: { $sum: { $cond: [{ $eq: ['$status', 'ready'] }, 1, 0] } } } },
+      ]),
+      AnalysisRun.aggregate([
+        { $match: { userId: request.user._id, videoId: { $in: videoObjectIds } } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        { $group: { _id: '$videoId', status: { $first: '$status' }, runId: { $first: '$_id' } } },
+      ]),
+    ])
+    : [[], []];
+  const shortCountByVideo = new Map(shortCounts.map((r) => [String(r._id), r]));
+  const runByVideo = new Map(latestRuns.map((r) => [String(r._id), r]));
+  const enrichedVideos = videos.map((v) => {
+    const idStr = String(v._id);
+    const sc = shortCountByVideo.get(idStr);
+    const lr = runByVideo.get(idStr);
+    return {
+      ...v,
+      shortsCount: sc?.shortsCount ?? 0,
+      readyShortsCount: sc?.readyShortsCount ?? 0,
+      latestAnalysisStatus: lr?.status ?? null,
+      latestAnalysisId: lr?.runId ? String(lr.runId) : null,
+    };
+  });
+  response.json({
+    videos: input.includeUsage === '1'
+      ? await (async () => {
+          const { usageByVideoId, activeRender } = await loadVideoUsageMap(
+            request.user._id,
+            videos.map((v) => String(v._id)),
+          );
+          return enrichedVideos.map((v) => {
+            const vidUsage = usageByVideoId.get(String(v._id)) ?? [];
+            return { ...v, usage: vidUsage, activeRenderBlocked: activeRender, canDelete: vidUsage.length === 0 && !activeRender };
+          });
+        })()
+      : enrichedVideos,
+    page: input.page, limit: input.limit, total, storageBytes: (usage[0]?.bytes || 0) + (assetUsage[0]?.bytes || 0),
+  });
 });
 
 videoRouter.get('/import/config', (_request, response) => response.json({ enabled: importEnabled() }));
@@ -97,7 +181,7 @@ videoRouter.post('/import', (request, _response, next) => {
   const onClose = () => abort.abort();
   response.once('close', onClose);
   try {
-    const file = await download(sourceUrl, abort.signal);
+    const file = await download(sourceUrl, abort.signal, request.user._id);
     return await acceptVideo(response, request.user._id, file, { ...input, sourceUrl }, 'url');
   } finally {
     response.removeListener('close', onClose);
@@ -105,7 +189,7 @@ videoRouter.post('/import', (request, _response, next) => {
   }
 });
 
-videoRouter.post('/', (request, response, next) => {
+videoRouter.post('/', uploadAdmission, (request, response, next) => {
   uploadMiddleware(request, response, (error) => {
     if (error?.storageErrors?.length) return next(new Error('Upload cleanup failed'));
     if (error instanceof multer.MulterError) {
@@ -140,6 +224,7 @@ async function acceptVideo(response, userId, file, input, sourceType) {
       operationId: randomUUID(), operationType: 'upload_rollback',
       videoSnapshot: videoFields, permissionSnapshots: [permissionFields],
       filePaths: [file.path], stage: 'prepared' });
+    if (file.uploadClaim) await release(userId,file.uploadClaim); // Ownership transferred to the rollback journal.
     const video = await Video.create({
       ...videoFields,
     });
@@ -156,6 +241,7 @@ async function acceptVideo(response, userId, file, input, sourceType) {
   } catch (error) {
     if (!journal) {
       await removeStoredFile(file.path);
+      if (file.uploadClaim) await release(userId,file.uploadClaim);
       throw error;
     }
     const key = { _id: journal._id, userId, videoId: journal.videoId,
@@ -187,11 +273,54 @@ async function acceptVideo(response, userId, file, input, sourceType) {
   }
 }
 
+videoRouter.get('/:id/usage', requireOwned(Video), async (request, response) => {
+  const video = response.locals.resource;
+  const { usageByVideoId, activeRender } = await loadVideoUsageMap(request.user._id, [String(video._id)]);
+  const usage = usageByVideoId.get(String(video._id)) ?? [];
+  response.json({ videoId: video._id, usage, activeRender, canDelete: usage.length === 0 && !activeRender });
+});
+videoRouter.get('/:id/thumbnail', requireOwned(Video), streamVideoThumbnail);
 videoRouter.get('/:id', requireOwned(Video), async (request, response) => {
   const video = response.locals.resource;
   const permission = await PermissionRecord.findOne({ videoId: video._id, userId: request.user._id });
   response.json({ video, permission });
 });
+
+const waveformQuery = z.strictObject({
+  start: z.coerce.number().finite().min(0).optional(),
+  end: z.coerce.number().finite().positive().optional(),
+  buckets: z.coerce.number().int().min(1).max(4000).default(400),
+});
+
+const filmstripQuery = z.strictObject({
+  start: z.coerce.number().finite().min(0),
+  end: z.coerce.number().finite().positive(),
+  count: z.coerce.number().int().min(1).max(24).default(8),
+});
+
+for (const [name, schema, read] of [['waveform', waveformQuery, getVideoWaveform], ['filmstrip', filmstripQuery, getVideoFilmstrip]]) {
+videoRouter.get('/:id/' + name, requireOwned(Video), async (request, response) => {
+  const query = parse(schema, request.query);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  response.once('close', abort);
+  try {
+    const media = await read(response.locals.resource, query, controller.signal);
+    if (controller.signal.aborted || response.destroyed || response.writableEnded) return;
+    response.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' }).json(media);
+  } catch (error) {
+    if ((error?.name === 'AbortError' || error?.code === 'ABORT_ERR') && controller.signal.aborted) {
+      if (!response.headersSent && !response.destroyed && !response.writableEnded) {
+        response.status(499).end();
+      }
+      return;
+    }
+    throw error;
+  } finally {
+    response.off('close', abort);
+  }
+});
+}
 
 videoRouter.post('/:id/permission', requireOwned(Video), async (request, response) => {
   const input = parse(permissionFields, request.body);

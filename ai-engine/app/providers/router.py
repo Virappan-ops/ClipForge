@@ -65,10 +65,7 @@ class Router:
 
     async def dispatch(self, provider_name, operation, args, key=None):
         if provider_name == "gemini":
-            try:
-                return await self._cached_call(self.gemini, operation, args, key)
-            except ProviderError:
-                pass
+            return await self._cached_call(self.gemini, operation, args, key)
         elif provider_name != "ollama":
             raise ProviderError("Invalid provider selection")
         return await self._cached_call(self.ollama, operation, args, key)

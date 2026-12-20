@@ -1,5 +1,5 @@
 {
   "promptVersion": "gta-vision-v1",
   "max_frames_per_job": 160,
-  "prompt": "Label this single gaming keyframe. Return only JSON. Report only what is visible. If unsure, use event none. Do not guess story context. Choose one allowed event. List only visible indicators. Use 0–10 for intensity and 0–1 for confidence. Keep caption_idea to at most 8 words and notes to at most 15 words."
+  "prompt": "Label this single gaming keyframe. Return only JSON. Report only clearly visible cues; if unsure, use event none. Do not guess story context. Choose one allowed event. List each visible indicator at most once (use [] if none, max 5 items). Use 0-10 for intensity and 0-1 for confidence. Keep caption_idea to at most 6 words and notes to at most 10 words."
 }

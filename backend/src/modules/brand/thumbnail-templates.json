@@ -1,5 +1,12 @@
 {
-  "clutch": {"name":"Clutch","colors":["F0B23B","161C28"]},
-  "highlight": {"name":"HIGHLIGHT","colors":["9E213D","161C28"]},
-  "versus": {"name":"Versus","colors":["135696","942A46"]}
+  "cinematic": { "name": "Cinematic", "colors": ["D8A657", "141311"] },
+  "gaming-hype": { "name": "Gaming Hype", "colors": ["39FF88", "0D1017"] },
+  "luxury-editorial": { "name": "Luxury Editorial", "colors": ["CBB279", "141311"] },
+  "minimal": { "name": "Minimal", "colors": ["D9482B", "F1EFE9"] },
+  "versus": { "name": "Versus", "colors": ["135696", "942A46"] },
+  "bold-impact": { "name": "Bold Impact", "colors": ["F0B23B", "111210"] },
+  "glass-modern": { "name": "Glass Modern", "colors": ["9EE7CF", "101417"] },
+  "retro": { "name": "Retro", "colors": ["C85A32", "F2E8D5"] },
+  "clutch": { "name": "Clutch (Classic)", "colors": ["F0B23B", "161C28"] },
+  "highlight": { "name": "Highlight (Classic)", "colors": ["9E213D", "161C28"] }
 }

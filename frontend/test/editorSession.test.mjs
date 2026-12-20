@@ -6,6 +6,21 @@ import { startAutosave, loadRevision } from '../src/hooks/useEditorAutosave.js';
 import { activeItems, videoId } from '../src/components/editor/preview.js';
 
 const row = (version, id) => ({ version, edl: { id, duration: 10 }, shortStatus: 'draft' });
+
+test('autosave waits for an inspector gesture and saves only the committed document', async () => {
+  const store = createEditorStore(), writes=[];
+  loadRevision(store,row(1,'base'));
+  const stop=startAutosave(store,{save:async edl => {writes.push(edl.id); return row(2,edl.id);}},1);
+  try {
+    store.getState().change(row(1,'dirty').edl);
+    store.getState().previewChange(row(1,'preview').edl);
+    await wait(20);
+    assert.deepEqual(writes,[]);
+    store.getState().change(store.getState()._undoBase);
+    await until(()=>writes.length);
+    assert.deepEqual(writes,['dirty']);
+  } finally {stop();}
+});
 async function until(predicate) {
   for (let i = 0; i < 200; i++) {
     if (predicate()) return;

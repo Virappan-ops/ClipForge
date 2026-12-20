@@ -37,7 +37,7 @@ const postSchema = ownedSchema({
   analytics: Schema.Types.Mixed,
   visibilityDelivery: Number,
   status: { type: String, enum: ['draft','queued','uploading','private_review','scheduled','publishing',
-    'published','failed','needs_review'], default:'draft' },
+    'published','failed','needs_review','cancelled'], default:'draft' },
   channelId: String,
   idempotencyKey: String,
   delivery: Number,

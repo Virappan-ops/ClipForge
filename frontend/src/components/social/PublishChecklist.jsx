@@ -5,9 +5,9 @@ export function readChecklist(fields) {
 }
 
 export default function PublishChecklist() {
-  return <fieldset><legend>Pre-publish checklist</legend>
+  return <fieldset className="cf-checklist"><legend>Pre-publish checklist</legend>
     {Object.entries(checks).map(([key,label]) => <label key={key} className="block">
-      <input name={key} type="checkbox" required /> {label}
+      <input name={key} type="checkbox" required /> <span>{label}</span>
     </label>)}
   </fieldset>;
 }

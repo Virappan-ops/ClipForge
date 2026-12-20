@@ -1,18 +1,52 @@
 import { isDeepStrictEqual } from 'node:util';
+import mongoose from 'mongoose';
+import { withVideoLease } from '../../jobs/videoLease.js';
 import path from 'node:path';
 import { AnalysisRun, SignalSet, Transcript } from '../../models/media.js';
-import { Edit, Short } from '../../models/shorts.js';
+import { Edit, Short, assertShortIndexReady } from '../../models/shorts.js';
 import { artifactScope, availableVideo } from '../analysis/analysis.service.js';
+import { enqueueRenderJob } from '../../jobs/renderQueue.js';
 import { HttpError } from '../../utils/httpError.js';
 import layouts from './layouts.json' with { type: 'json' };
 import { shortEdl } from './edl.js';
-import { proxyDurationForEdit, sourceDurationForEdit } from './shorts.media.js';
+import { proxyDurationForEdit, sourceDurationForEdit, sourceTimelineForBrand } from './shorts.media.js';
 
 export const maxAttempts = 3;
-export function publicShort(row) {
+export function publicShort(row, stageMeta = null) {
   const { _id, title, duration, layout, momentId, status, delivery, attempt, renderError } = row;
-  return { id: _id, editId: row.editId, title, duration, layout, momentId, status, delivery, attempt, renderError,
-    canRetry: status === 'approved' && attempt > maxAttempts };
+  return {
+    id: _id,
+    videoId: row.videoId ?? null,
+    editId: row.editId,
+    analysisRunId: row.analysisRunId ?? null,
+    generationBatchId: row.generationBatchId ?? null,
+    title,
+    description: row.description ?? '',
+    metadataProvenance: row.metadataProvenance ?? null,
+    hashtags: Array.isArray(row.hashtags) ? row.hashtags : [],
+    duration,
+    layout,
+    momentId,
+    renderKind: row.renderKind ?? 'short',
+    brandKitId: row.brandKitId ?? null,
+    captionStatus: row.captionStatus ?? null,
+    sourceStart: row.sourceStart ?? null,
+    sourceEnd: row.sourceEnd ?? null,
+    variantOf: row.variantOf ?? null,
+    status,
+    stage: stageMeta?.stage ?? null,
+    stageLabel: stageMeta?.stageLabel ?? null,
+    waitingReason: stageMeta?.waitingReason ?? null,
+    workerOnline: stageMeta?.workerOnline ?? null,
+    percent: stageMeta ? stageMeta.percent : (row.renderPercent ?? null),
+    percentAvailable: stageMeta ? Boolean(stageMeta.percentAvailable) : (status === 'rendering' || status === 'ready'),
+    delivery,
+    attempt,
+    renderError,
+    canRetry: status === 'approved' && attempt > maxAttempts,
+    createdAt: row.createdAt ?? null,
+    updatedAt: row.updatedAt ?? null,
+  };
 }
 
 async function insertOnce(Model, filter, fields) {
@@ -56,13 +90,49 @@ async function verifyProxyTail(userId, video, moment, sourceDuration) {
   if (!expected) throw invalidRange();
 }
 
+export async function manualDraft(userId, videoId) {
+  await assertShortIndexReady();
+  return withVideoLease(userId, videoId, 'render', async verify => {
+    const video = await availableVideo({ userId, videoId });
+    const hash = video.ingest?.source?.sha256;
+    if (!hash || video.ingest.thumbnailHash !== hash || !video.proxyPath || !video.audioPath || video.ingest.proxyHash !== hash || video.ingest.audioHash !== hash) {
+      throw new HttpError(409, 'INGEST_REQUIRED', 'Complete video processing before editing');
+    }
+    const scope = { userId, videoId, renderKind: 'manual', status: 'draft' };
+    const row = await Short.findOne(scope);
+    if (row?.editId) return row;
+    const bounds = await sourceTimelineForBrand(video);
+    if (!bounds || !Number.isFinite(bounds.duration) || bounds.duration * 30 < 1) {
+      throw new HttpError(422, 'INVALID_VIDEO', 'A verified video stream of at least one frame is required');
+    }
+    const start = bounds.start;
+    const end = Math.min(bounds.end, start + 59);
+    const id = row?._id ?? new mongoose.Types.ObjectId();
+    const layout = 'gameplay_full';
+    const edl = shortEdl({ videoId, editIdentity: id, start, end, layout }, bounds.end);
+    await verify();
+    if (!row) await Short.create({ ...scope, _id: id, title: video.title, layout, sourceStart: start,
+      sourceEnd: end, duration: end-start, delivery: 0, attempt: 0 });
+    const edit = await insertOnce(Edit, { userId, shortId: id, version: 1 }, { edl });
+    await verify();
+    const linked = await Short.findOneAndUpdate({ ...scope, _id: id, editId: null },
+      { $set: { editId: edit._id, editRevision: edit.version } }, { returnDocument: 'after' });
+    if (!linked) throw new HttpError(409, 'STATE_CHANGED', 'Draft changed; reopen it from Shorts');
+    return linked;
+  });
+}
+
 export async function createShort(userId, moment, layout) {
+  await assertShortIndexReady();
   if (moment.state !== 'confirmed') throw new HttpError(409, 'UNCONFIRMED', 'Confirm the Moment first');
   if (!Object.hasOwn(layouts, layout)) throw new HttpError(400, 'INVALID_LAYOUT', 'Unsupported layout');
   const { start, end, videoId } = moment;
   const video = await availableVideo({ userId, videoId });
   const scope = { userId, momentId: moment._id, videoId, delivery: { $exists: true } };
   const existing = await Short.findOne(scope);
+  if (existing && ['deleting', 'deleted'].includes(existing.status)) {
+    throw new HttpError(409, 'SHORT_DELETED', 'This Moment already has a deleted Short. Create a new manual draft instead.');
+  }
   if (existing?.editId) return existing;
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) throw invalidRange();
   const sourceDuration = await sourceDurationForEdit(video, end, { probeOriginal: Boolean(moment.analysisRunId) });
@@ -109,6 +179,9 @@ export async function transition(userId, id, action, delivery) {
     throw new HttpError(409, 'EDIT_SAVE_PENDING', 'A draft save is pending. Open the timeline editor to finish it, then retry.');
   }
   if (!row) throw new HttpError(409, 'STATE_CHANGED', 'Short changed. Refresh its status.');
+  if (row.status === 'approved' && row.attempt <= maxAttempts) {
+    await enqueueRenderJob(row);
+  }
   return row;
 }
 

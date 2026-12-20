@@ -1,14 +1,13 @@
+import { useSession } from '../services/session.js';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { login } from '../services/videos.js';
 import { dashboardActivity, dashboardSummary, eventStream, eventTicket } from '../services/dashboard.js';
 
 export function useDashboard() {
-  const [token, setToken] = useState('');
+  const token = useSession(state => state.token);
   const [jobs, setJobs] = useState([]);
   const [hasStreamSnapshot, setHasStreamSnapshot] = useState(false);
   const [streamError, setStreamError] = useState('');
-  const [signInError, setSignInError] = useState('');
   const summary = useQuery({ queryKey: ['dashboard-summary', token],
     queryFn: () => dashboardSummary(token), enabled: Boolean(token), refetchInterval: 2000 });
   const activity = useQuery({ queryKey: ['dashboard-activity', token],
@@ -48,14 +47,7 @@ export function useDashboard() {
     return () => { closed = true; clearTimeout(retry); source?.close(); };
   }, [token]);
 
-  async function signIn(email, password) {
-    setSignInError('');
-    try {
-      const session = await login(email, password);
-      setToken(session.accessToken);
-    } catch (error) { setSignInError(error.message); }
-  }
 
   const visibleJobs = streamError || !hasStreamSnapshot ? summary.data?.queue || jobs : jobs;
-  return { token, signIn, signInError, summary, activity, jobs: visibleJobs, streamError };
+  return { token, summary, activity, jobs: visibleJobs, queueKnown: hasStreamSnapshot || Boolean(summary.data), streamError };
 }

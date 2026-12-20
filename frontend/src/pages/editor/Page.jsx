@@ -1,14 +1,21 @@
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSession } from '../../services/session.js';
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
 import { useStore } from 'zustand';
-import { login } from '../../services/videos.js';
+import { editApi } from '../../services/edits.js';
 import { loadRevision, useEditorAutosave } from '../../hooks/useEditorAutosave.js';
 import Preview, { togglePlay } from '../../components/editor/Preview.jsx';
 import { wantsShortcut } from '../../components/editor/timeline.js';
 import Timeline from '../../components/editor/Timeline.jsx';
 import ExportDialog from '../../components/editor/ExportDialog.jsx';
 import CaptionsPanel from '../../components/editor/CaptionsPanel.jsx';
+import ClipInspector from '../../components/editor/ClipInspector.jsx';
+import AudioLibraryPanel from '../../components/editor/AudioLibraryPanel.jsx';
+import MediaLibraryPanel from '../../components/editor/MediaLibraryPanel.jsx';
+import EffectsPanel from '../../components/editor/EffectsPanel.jsx';
 import { useEditorCaptions } from '../../hooks/useEditorCaptions.js';
+import { Button } from '../../components/ui/Surfaces.jsx';
 import { createEditorStore } from '../../store/editor.js';
 import layouts from '../../../../backend/src/modules/shorts/layouts.json';
 
@@ -43,12 +50,30 @@ function differences(local, remote, path = 'edl', lines = []) {
 }
 
 function Session({ id }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [store] = useState(() => createEditorStore(id ? null : example));
-  const [token, setToken] = useState('');
-  const [loginError, setLoginError] = useState('');
+  const [reEditing, setReEditing] = useState(false);
+  const [reEditError, setReEditError] = useState('');
+  const [libraryTab, setLibraryTab] = useState('video');
+  const token = useSession(state => state.token);
   const ui = useStore(store);
-  useEditorAutosave(store, id, token);
+  useEditorAutosave(store, id);
   const caption = useEditorCaptions(id, token, ui, store);
+  async function handleReEdit() {
+    if (!id || !token || reEditing) return;
+    setReEditing(true);
+    setReEditError('');
+    try {
+      const created = await editApi(id, token).reEdit();
+      void queryClient.invalidateQueries({ queryKey: ['shorts'] });
+      navigate('/editor/' + encodeURIComponent(created.editId));
+    } catch (err) {
+      setReEditError(err?.message || 'Could not create editable draft');
+    } finally {
+      setReEditing(false);
+    }
+  }
   useEffect(() => {
     if (!id || !(ui.dirty || ui.saveStatus === 'saving')) return;
     const unload = event => { event.preventDefault(); event.returnValue = ''; };
@@ -62,14 +87,6 @@ function Session({ id }) {
       window.navigation?.removeEventListener('navigate', navigate);
     };
   }, [ui.dirty, ui.saveStatus, id]);
-  if (id && !token) return <main><h1>Sign in to edit</h1><form onSubmit={async event => {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    try { setToken((await login(fields.get('email'), fields.get('password'))).accessToken); }
-    catch (error) { setLoginError(error.message); }
-  }}><label>Email <input required type="email" name="email" /></label>
-    <label>Password <input required type="password" name="password" /></label><button>Sign in</button></form>
-    {loginError && <p role="alert">{loginError}</p>}</main>;
   if (!ui.edl) return <p role="status">{ui.message || 'Loading timeline…'}</p>;
   const locked = ui.shortStatus !== 'draft';
   return <main className="editor-page" tabIndex={0} onKeyDown={event => {
@@ -82,21 +99,101 @@ function Session({ id }) {
   }}>
     <h1>Timeline editor</h1>
     {!id && <p>Example timeline · Changes last for this session.</p>}
-    {locked && <p role="status">Editing locked. This Short is {ui.shortStatus}.</p>}
+    {locked && (
+      <p role="status">
+        Editing locked. This Short is {ui.shortStatus}.
+        {['ready', 'rejected'].includes(ui.shortStatus) && (
+          <>
+            {' '}
+            <Button type="button" variant="secondary" disabled={reEditing} onClick={handleReEdit}>
+              {reEditing ? 'Creating draft…' : 'Re-edit as draft'}
+            </Button>
+          </>
+        )}
+      </p>
+    )}
+    {reEditError && <p role="alert">{reEditError}</p>}
     {id && <p role="status">Revision {ui.revision} · {ui.saveStatus === 'idle' ? (ui.dirty ? 'Unsaved changes' : 'Saved') : ui.saveStatus}</p>}
-    {ui.saveStatus === 'error' && <p role="alert">{ui.message} <button onClick={() => store.setState({ saveStatus: 'idle' })}>Retry</button></p>}
+    {ui.saveStatus === 'error' && <p role="alert">{ui.message} <Button type="button" variant="secondary" onClick={() => store.setState({ saveStatus: 'idle' })}>Retry</Button></p>}
     {ui.conflict && <section><h2>Server revision {ui.conflict.version}</h2>
       <p>Your local draft is preserved. First differing fields:</p>
       <ul>{differences(ui.edl, ui.conflict.edl).map(line => <li key={line}>{line}</li>)}</ul>
-      <button onClick={() => loadRevision(store, ui.conflict)}>Discard local changes and load server revision</button>
-      {!locked && <button onClick={() => store.setState({ saved: ui.conflict.edl, revision: ui.conflict.version,
-        dirty: true, conflict: null, saveStatus: 'idle' })}>Overwrite server changes</button>}
+      <Button type="button" variant="secondary" onClick={() => loadRevision(store, ui.conflict)}>Discard local changes and load server revision</Button>
+      {!locked && <Button type="button" variant="primary" onClick={() => store.setState({ saved: ui.conflict.edl, revision: ui.conflict.version,
+        dirty: true, conflict: null, saveStatus: 'idle' })}>Overwrite server changes</Button>}
     </section>}
-    {id && <ExportDialog id={id} token={token} store={store} ui={ui} caption={caption} />}
+    {id && <ExportDialog id={id} token={token} store={store} ui={ui} caption={caption} onReEdit={handleReEdit} reEditing={reEditing} />}
+    {!id && <p>Example timeline · <Link to="/shorts">Choose a Short to edit</Link></p>}
     <Preview store={store} ui={ui} token={token} cues={caption.cues} />
     {id && <CaptionsPanel caption={caption} edl={ui.edl} onChange={ui.change} locked={locked} />}
-    <button disabled={locked || !ui.past.length} onClick={() => ui.history('undo')}>Undo</button>
-    <button disabled={locked || !ui.future.length} onClick={() => ui.history('redo')}>Redo</button>
+    {id && (
+      <section aria-label="Editor media and tools">
+        <div role="tablist" aria-label="Editor library panels" style={{ display: 'flex', gap: '0.4rem', margin: '0.5rem 0' }}>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === 'video'}
+            variant={libraryTab === 'video' ? 'primary' : 'secondary'}
+            onClick={() => setLibraryTab('video')}
+          >
+            Video Library
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === 'audio'}
+            variant={libraryTab === 'audio' ? 'primary' : 'secondary'}
+            onClick={() => setLibraryTab('audio')}
+          >
+            Audio &amp; SFX
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === 'effects'}
+            variant={libraryTab === 'effects' ? 'primary' : 'secondary'}
+            onClick={() => setLibraryTab('effects')}
+          >
+            Effects (45)
+          </Button>
+        </div>
+        {libraryTab === 'video' && (
+          <MediaLibraryPanel
+            token={token}
+            edl={ui.edl}
+            playhead={ui.playhead}
+            onChange={ui.change}
+            locked={locked}
+            onSelect={ui.select}
+            revision={ui.revision}
+          />
+        )}
+        {libraryTab === 'audio' && (
+          <AudioLibraryPanel
+            token={token}
+            edl={ui.edl}
+            playhead={ui.playhead}
+            onChange={ui.change}
+            locked={locked}
+            onSelect={ui.select}
+            revision={ui.revision}
+            onOpenProject={(targetEditId) => navigate('/editor/' + encodeURIComponent(targetEditId))}
+          />
+        )}
+        {libraryTab === 'effects' && (
+          <EffectsPanel
+            edl={ui.edl}
+            playhead={ui.playhead}
+            onChange={ui.change}
+            locked={locked}
+            onSelect={ui.select}
+          />
+        )}
+      </section>
+    )}
+    <Button type="button" variant="secondary" disabled={locked || !ui.past.length} onClick={() => ui.history('undo')}>Undo</Button>
+    <Button type="button" variant="secondary" disabled={locked || !ui.future.length} onClick={() => ui.history('redo')}>Redo</Button>
+    <ClipInspector edl={ui.edl} ui={ui} store={store} locked={locked} />
     <fieldset disabled={locked}><Timeline edl={ui.edl} onChange={ui.change} store={store} /></fieldset>
   </main>;
 }

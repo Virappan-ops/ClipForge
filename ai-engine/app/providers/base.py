@@ -47,17 +47,26 @@ def schema_type(schema):
 
 
 class JsonProvider:
+    def timeout_for(self, operation: str) -> float:
+        return 60.0
+
     async def generate(self, operation, prompt, frames, schema):
         raise NotImplementedError
 
-    async def validated(self, operation, prompt, frames, schema, adapter):
+    async def validated(self, operation, prompt, frames, schema, adapter, *, timeout: float | None = None):
+        limit = timeout if timeout is not None else self.timeout_for(operation)
         for attempt in range(2):
             try:
-                async with asyncio.timeout(60):
+                async with asyncio.timeout(limit):
                     raw = await self.generate(operation, prompt, frames, schema)
                 value = adapter.validate_json(raw, strict=True)
                 return adapter.dump_python(value, mode="json", exclude_unset=True)
-            except (ValueError, KeyError, IndexError, TypeError, ValidationError):
+            except ValidationError as exc:
+                if attempt:
+                    raise ProviderError("Invalid JSON output after one retry") from None
+                detail = exc.errors()[0].get("msg", "schema mismatch") if exc.errors() else "schema mismatch"
+                prompt += f"\nFix validation error ({detail}). Return only valid JSON matching every schema constraint."
+            except (ValueError, KeyError, IndexError, TypeError):
                 if attempt:
                     raise ProviderError("Invalid JSON output after one retry") from None
                 prompt += "\nReturn only JSON matching the requested schema."

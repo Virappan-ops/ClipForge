@@ -6,7 +6,7 @@ export function urlImportEnabled() {
   return process.env.ALLOW_URL_DOWNLOAD === 'true';
 }
 
-export async function downloadUrlVideo(url, signal) {
+export async function downloadUrlVideo(url, signal, userId) {
   const key = process.env.URL_IMPORT_KEY;
   if (!validKey(key)) throw new HttpError(503, 'IMPORT_UNAVAILABLE', 'URL import is unavailable. Upload a file instead.');
   const abort = new AbortController();
@@ -19,7 +19,7 @@ export async function downloadUrlVideo(url, signal) {
     const size = Number(result.headers.get('content-length'));
     if (!result.ok || !Number.isSafeInteger(size) || size < 1 || size > maxBytes ||
       result.headers.get('content-type') !== 'video/mp4' || !result.body) throw new Error('Invalid download response');
-    return await saveImportedVideo(result.body, size, deadline);
+    return await saveImportedVideo(result.body, size, deadline, userId);
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(502, 'IMPORT_FAILED', 'URL import failed. Upload a file instead.');

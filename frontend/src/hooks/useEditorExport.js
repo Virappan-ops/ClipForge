@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { editApi, exportableRevision } from '../services/edits.js';
 import { eventStream, eventTicket } from '../services/dashboard.js';
 
 export function useEditorExport(store, id, token) {
+  const queryClient = useQueryClient();
   const [row, setRow] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,11 +58,22 @@ export function useEditorExport(store, id, token) {
         const link = document.createElement('a');
         downloadUrl.current = URL.createObjectURL(blob);
         link.href = downloadUrl.current; link.download = 'clipforge-export.mp4'; link.click();
+      } else if (action === 'cancel') {
+        const result = await api.cancel(row.delivery);
+        if (!signal.aborted) {
+          setRow(result);
+          store.setState({ shortStatus: result.status });
+          void queryClient.invalidateQueries({ queryKey: ['background-tasks'] });
+        }
       } else {
         const revision = exportableRevision(store.getState());
         if (!revision) throw new Error('Save the draft before exporting');
         const result = await api.start(revision);
-        if (!signal.aborted) { setRow(result); store.setState({ shortStatus: result.status }); }
+        if (!signal.aborted) {
+          setRow(result);
+          store.setState({ shortStatus: result.status });
+          void queryClient.invalidateQueries({ queryKey: ['background-tasks'] });
+        }
       }
     } catch (e) { if (!signal.aborted) setError(e.message); }
     finally { if (!signal.aborted) setBusy(false); }

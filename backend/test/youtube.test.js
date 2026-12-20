@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import test from 'node:test';
-import { beginOAuth,consumeOAuth,exchangeCode } from '../src/modules/social/youtube.oauth.js';
+import { beginOAuth,consumeOAuth,exchangeCode,validateRedirect } from '../src/modules/social/youtube.oauth.js';
 import { tokenCrypto } from '../src/modules/social/tokenCrypto.js';
 import { createYouTube } from '../src/modules/social/youtube.publisher.js';
 
 const config = {client_id:'example',client_secret:'fixture',redirect_uri:'http://127.0.0.1:4000/api/social/callback/youtube'};
 const session='https://www.googleapis.com/upload/youtube/v3/videos?upload_id=fixture';
 const remote={id:'abc12345678',status:{privacyStatus:'private'},snippet:{channelId:'channel'}};
+
+test('YouTube callback configuration requires exact safe path and production HTTPS',()=>{
+  const good='https://api.example.test/api/social/callback/youtube';
+  assert.equal(validateRedirect(good,true),good);
+  assert.equal(validateRedirect(config.redirect_uri,false),config.redirect_uri);
+  for(const value of [config.redirect_uri,good+'?code=bad',good+'#fragment',
+    'https://user:secret@api.example.test/api/social/callback/youtube','https://api.example.test/wrong']) {
+    assert.throws(()=>validateRedirect(value,true),{code:'SOCIAL_UNCONFIGURED'});
+  }
+});
 
 test('OAuth uses owner and browser-bound one-time state, expiry and S256 PKCE', async () => {
   const entries = new Map();

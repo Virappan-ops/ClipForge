@@ -1,11 +1,14 @@
 import mongoose from 'mongoose';
 import { ownedSchema } from './ownedSchema.js';
 
+import { templateInput } from './brandTemplate.js';
+
 const { Schema } = mongoose;
 const brandKitSchema = ownedSchema({
   name: { type: String, required: true },
   colors: [String],
   fonts: [String],
+  template: { type: Schema.Types.Mixed, validate: value => templateInput.safeParse(value).success },
   logoPath: String,
   hasLogo: { type: Boolean, default: false },
   logoPng: { type: Buffer, select: false },

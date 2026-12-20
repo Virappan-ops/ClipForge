@@ -1,6 +1,9 @@
 {
   "version": "signals.v1",
   "edited_youtube": {"audio": 0.25, "vision": 0.35, "transcript": 0.15, "motion": 0.15, "rerank": 0.10},
+  "gaming": {"audio": 0.28, "vision": 0.34, "transcript": 0.12, "motion": 0.16, "rerank": 0.10},
+  "podcast": {"audio": 0.16, "vision": 0.12, "transcript": 0.42, "motion": 0.06, "rerank": 0.24},
+  "general": {"audio": 0.22, "vision": 0.24, "transcript": 0.26, "motion": 0.14, "rerank": 0.14},
   "window_seconds": 8,
   "minimum_peak": 0,
   "maximum_overlap": 0.30,

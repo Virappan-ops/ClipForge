@@ -1,0 +1,432 @@
+Bundled Web Fonts — SIL Open Font License 1.1 (OFL-1.1)
+
+All font families bundled in /public/fonts/ are open-source typefaces distributed
+from Google Fonts under the SIL Open Font License, Version 1.1
+(https://scripts.sil.org/OFL):
+
+- Anton (vernon adams) — OFL-1.1
+- Archivo Black (Omnibus-Type) — OFL-1.1
+- Barlow Condensed (Jeremy Tribby) — OFL-1.1
+- Bebas Neue (Ryoichi Tsunekawa) — OFL-1.1
+- Bodoni Moda (Owen Earl, indestructible type*) — OFL-1.1
+- Caveat (Pablo Impallari) — OFL-1.1
+- DM Sans (Colophon Foundry) — OFL-1.1
+- Inter (Rasmus Andersson) — OFL-1.1
+- Manrope (Mikhail Sharanda) — OFL-1.1
+- Montserrat (Julieta Ulanovsky) — OFL-1.1
+- Outfit (Rodrigo Fuenzalida) — OFL-1.1
+- Playfair Display (Claus Eggers Sørensen) — OFL-1.1
+- Plus Jakarta Sans (Tokotype) — OFL-1.1
+- Sora (Jonathan Barnbrook, Julián Moncada) — OFL-1.1
+- Space Grotesk (Florian Karsten) — OFL-1.1
+- Syne (Bonjour Monde, Lucas Descroix) — OFL-1.1
+
+Permission is hereby granted, free of charge, to use, study, copy, merge,
+embed, modify, redistribute, and sell modified and unmodified copies of the
+Font Software, subject to the conditions of the SIL Open Font License 1.1.
+
+
+VERIFIED FILE COVERAGE AND COPYRIGHT NOTICES — 2026-12-19
+========================================================
+
+All 30 bundled WOFF2 files were individually hashed and their OpenType name
+tables read. Family/full names, versions, embedded copyright notices and
+license URLs were checked against each family’s authoritative Google Fonts
+OFL.txt distribution notice below. Each of the 16 families independently
+declares SIL OFL 1.1. The complete official license follows these notices.
+
+Embedded copyright notices are reproduced verbatim, including older dates;
+they are not replaced by current upstream headers. Applicable Reserved Font
+Name declarations are retained verbatim. The original designer credits above
+are supplementary attribution, not substitutes for these copyright notices.
+SHA-256 values identify the bundled WOFF2 files, not upstream TTF binaries.
+No font bytes, font names or metadata were changed by this notice correction.
+
+Anton
+-----
+File: anton-400.woff2
+SHA-256: d0fa07ff63dd60cbc0e2f58e29c802dca2a5ae0276c999f59c6111ab7bbaec3b
+Embedded identity: Anton Regular; Version 2.116; ttfautohint (v1.8.3); Anton-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/anton/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: ee67e6ee22790b7929f1a3769ca2801d565c64b5a9096942c1adf5596de9c9e4
+Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Archivo Black
+-------------
+File: archivo-black-400.woff2
+SHA-256: 25f33e61cf995abd6be62931cf03bf427286259177b43618cc410ee0157cfd30
+Embedded identity: Archivo Black Regular; Version 1.006; ArchivoBlack-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2017 The Archivo Black Project Authors (https://github.com/Omnibus-Type/ArchivoBlack)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/archivoblack/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 3173acd82f8c6159b5b1037b539fcbd4edff68e65c2ea8b9412b5a5ca97b08ff
+Copyright 2017 The Archivo Black Project Authors (https://github.com/Omnibus-Type/ArchivoBlack)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Barlow Condensed
+----------------
+File: barlow-condensed-600.woff2
+SHA-256: 215a93c696f442034a46fbb382958f753fda60e30490683aeea6b235fcbb2b66
+File: barlow-condensed-700.woff2
+SHA-256: 3787a5a419171630e6890cfa47c4da067474d005cd0ff8dc11ec090fdc3ee2b8
+Embedded identity: Barlow Condensed SemiBold; Version 1.408; BarlowCondensed-SemiBold
+Embedded identity: Barlow Condensed Bold; Version 1.408; BarlowCondensed-Bold
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Bebas Neue
+----------
+File: bebas-neue-400.woff2
+SHA-256: a7c90c89240c134f7fdd33d40c000ec90b79d675ea53e8cc5a6d423c073de412
+Embedded identity: Bebas Neue Regular; Version 2.000; BebasNeue-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2019 The Bebas Neue Project Authors (https://github.com/dharmatype/Bebas-Neue)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/bebasneue/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 72082f6cb4d04be2ecf7cc7d9e1e7d73787f0af8a5a278a47cade70c16b78341
+Copyright © 2010 by Dharma Type.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Bodoni Moda
+-----------
+File: bodoni-moda-600.woff2
+SHA-256: 192ae876c21d9258d096a526dad5bddf37f0daa69cfe943cae5f6be5a52adda2
+File: bodoni-moda-700.woff2
+SHA-256: 192ae876c21d9258d096a526dad5bddf37f0daa69cfe943cae5f6be5a52adda2
+Embedded identity: Bodoni Moda 11pt Regular; Version 2.005; BodoniModa11pt-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/bodonimoda/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046
+Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org/
+
+Caveat
+------
+File: caveat-600.woff2
+SHA-256: 891951df5e8b5b0f0bc760d31375405e795c666b5add70437de12d4a6482b33f
+File: caveat-700.woff2
+SHA-256: 891951df5e8b5b0f0bc760d31375405e795c666b5add70437de12d4a6482b33f
+Embedded identity: Caveat Regular; Version 2.000; Caveat-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/caveat/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 1f9d81d094273d82f3898a1ee8b598a717d050ecbf5ff7bede105b704880157b
+Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+DM Sans
+-------
+File: dm-sans-400.woff2
+SHA-256: 9fea608a947e67020c33cad9a6fe3d60c54119dfb8cff87768a8117a15ed7543
+File: dm-sans-500.woff2
+SHA-256: 9fea608a947e67020c33cad9a6fe3d60c54119dfb8cff87768a8117a15ed7543
+File: dm-sans-700.woff2
+SHA-256: 9fea608a947e67020c33cad9a6fe3d60c54119dfb8cff87768a8117a15ed7543
+Embedded identity: DM Sans 9pt Regular; Version 4.004;gftools[0.9.30]; DMSans9pt-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1
+Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Inter
+-----
+File: inter-400.woff2
+SHA-256: 3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62
+File: inter-600.woff2
+SHA-256: 3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62
+File: inter-700.woff2
+SHA-256: 3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62
+Embedded identity: Inter Regular; Version 4.001;git-66647c0bb; Inter-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Additional upstream release reference (v4.0):
+https://raw.githubusercontent.com/rsms/inter/v4.0/LICENSE.txt
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+
+Manrope
+-------
+File: manrope-500.woff2
+SHA-256: 8c2def024c1bf31aacf3624ae3c4d701269b4ec3dc765c04830839f0d36b2d9e
+File: manrope-700.woff2
+SHA-256: 8c2def024c1bf31aacf3624ae3c4d701269b4ec3dc765c04830839f0d36b2d9e
+Embedded identity: Manrope ExtraLight; Version 4.505; Manrope-ExtraLight
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/manrope/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b
+Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Montserrat
+----------
+File: montserrat-600.woff2
+SHA-256: 06b16db7a969135d48d38c49183be7fb88d4452e2a3011957c7851941f4e4879
+File: montserrat-700.woff2
+SHA-256: 06b16db7a969135d48d38c49183be7fb88d4452e2a3011957c7851941f4e4879
+Embedded identity: Montserrat Thin; Version 9.000; Montserrat-Thin
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e
+Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org
+
+Outfit
+------
+File: outfit.woff2
+SHA-256: 6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887
+Embedded identity: Outfit Thin; Version 1.100;gftools[0.9.27]; Outfit-Thin
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/outfit/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: c676351bf8576b9aba743cd5eaa8c0e7ee0d51f805d720447b4df4ddb6a2e416
+Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Playfair Display
+----------------
+File: playfair-display-600.woff2
+SHA-256: e0c764a8e9e1cce92163c55bac4b2ad6cd4cf8c696ce2289ab5c41565e65b7e2
+File: playfair-display-700.woff2
+SHA-256: e0c764a8e9e1cce92163c55bac4b2ad6cd4cf8c696ce2289ab5c41565e65b7e2
+Embedded identity: Playfair Display Regular; Version 1.203; PlayfairDisplay-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display), with Reserved Font Name "Playfair Display".
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e
+Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display), with Reserved Font Name "Playfair Display"
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Plus Jakarta Sans
+-----------------
+File: plus-jakarta-sans-500.woff2
+SHA-256: 153fc85b70298beeb1d61a5f723331649e7f23bb77302a66e61cb3e2fbdb5e79
+File: plus-jakarta-sans-700.woff2
+SHA-256: 153fc85b70298beeb1d61a5f723331649e7f23bb77302a66e61cb3e2fbdb5e79
+Embedded identity: Plus Jakarta Sans Regular; Version 2.071;gftools[0.9.30]; PlusJakartaSans-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/plusjakartasans/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 995c7199cab65954f545996326755daee7b63cc6b42b06c13da1f9502ab08a99
+Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Sora
+----
+File: sora-500.woff2
+SHA-256: 811e11966d29f3a01fcb19b087b61ac067d380665a55aebb7fcdf2cda95e4a93
+File: sora-700.woff2
+SHA-256: 811e11966d29f3a01fcb19b087b61ac067d380665a55aebb7fcdf2cda95e4a93
+Embedded identity: Sora Regular; Version 2.000; Sora-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/sora/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: ba0b9729c9428ba79a0459ab8ec575791b51509dbec213e383d0316d37fec299
+Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+
+This license is copied below, and is also available with a FAQ at: https://scripts.sil.org/OFL
+
+Space Grotesk
+-------------
+File: space-grotesk-500.woff2
+SHA-256: 0640890476fc1198ab4de571fb658de443c4d85b66466ec09534a8737ab1ce9d
+File: space-grotesk-700.woff2
+SHA-256: 0640890476fc1198ab4de571fb658de443c4d85b66466ec09534a8737ab1ce9d
+Embedded identity: Space Grotesk Light; Version 2.000; SpaceGrotesk-Light
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: 564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72
+Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Syne
+----
+File: syne-700.woff2
+SHA-256: 68b623f0e45b905041b2edb9b2e4f563a505f13db1cd06b5f1946eb2e1f47048
+File: syne-800.woff2
+SHA-256: 68b623f0e45b905041b2edb9b2e4f563a505f13db1cd06b5f1946eb2e1f47048
+Embedded identity: Syne Regular; Version 2.200; Syne-Regular
+
+Copyright notice(s) embedded in the bundled font(s):
+Copyright 2019 The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface)
+
+Authoritative upstream notice: https://raw.githubusercontent.com/google/fonts/main/ofl/syne/OFL.txt
+SHA-256 of retrieved upstream OFL.txt: cc43cdce6f91c57989af8459341c276655e34224e954fa69c2ad700831a742d8
+Copyright 2017 The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+COMPLETE OFFICIAL SIL OPEN FONT LICENSE 1.1
+=========================================
+Official source: https://openfontlicense.org/documents/OFL.txt
+Verified 2026-12-19. The family-specific copyright and Reserved Font Name
+notices above accompany this complete license; no example copyright header
+from the license template is substituted for the actual font notices.
+
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.

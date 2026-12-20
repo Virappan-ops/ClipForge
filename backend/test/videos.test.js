@@ -98,9 +98,9 @@ test('licensed URL import uses shared ingest, scopes ownership and rolls back a 
     const body = { title: 'Licensed fixture', type: 'licensed', sourceUrl: 'https://youtu.be/aBcdEf12_3-', attested: true };
     const canonical = 'https://www.youtube.com/watch?v=aBcdEf12_3-';
     const importedPaths = [];
-    const instance = testApp({ importEnabled: () => true, async download(url, signal) {
+    const instance = testApp({ importEnabled: () => true, async download(url, signal, userId) {
       assert.equal(url, canonical);
-      const file = await saveImportedVideo([bytes], bytes.length, signal);
+      const file = await saveImportedVideo([bytes], bytes.length, signal, userId);
       importedPaths.push(file.path);
       return file;
     } });
@@ -601,8 +601,11 @@ test('interrupted multipart upload removes its partial file', async () => {
       const currentFile = (await readdir(mediaRoot)).find((name) => !before.includes(name));
       const candidates = await discoverUnjournaledUploads({ graceMs: 0, now: Date.now() + 1000 });
       assert.ok(!candidates.some((item) => item.filePath === path.join(mediaRoot, currentFile)));
+      const tracked = await User.exists({_id:user._id,accountOperations:{$elemMatch:{kind:'upload',file:currentFile}}});
+      assert.ok(tracked);
       uploadRequest.destroy();
       await waitUntil(async () => (await readdir(mediaRoot)).length === before.length);
+      assert.ok(await User.exists({_id:user._id,'accountOperations.kind':'http:POST'}));
       assert.equal(await Video.countDocuments({ userId: user._id }), 0);
       await assertNoNewFiles(before);
     } finally {
@@ -1000,12 +1003,21 @@ test('lease loss returns 409 without compensation or later destructive writes', 
     const originalVideoDelete = Video.deleteOne;
     let stolen = false;
     let videoUpdates = 0;
+    let admissionUpdates = 0;
+    let updatesAfterLeaseLoss = 0;
     let permissionDeletes = 0;
     let permissionRestores = 0;
     let videoDeletes = 0;
     let unlinks = 0;
     Video.updateOne = async function (...args) {
-      videoUpdates++;
+      if (stolen) updatesAfterLeaseLoss++;
+      if (args[1]?.$set?.sourceAdmission || args[1]?.$unset?.sourceAdmission) {
+        assert.equal(String(args[0].userId), String(user._id));
+        assert.equal(String(args[0]._id), id);
+        assert.deepEqual(Object.keys(args[1]), [args[1].$set ? '$set' : '$unset']);
+        assert.deepEqual(Object.keys(args[1].$set ?? args[1].$unset), ['sourceAdmission']);
+        admissionUpdates++;
+      } else videoUpdates++;
       const result = await originalUpdate.apply(this, args);
       if (!stolen && args[1]?.$set?.status === 'deleting') {
         stolen = true;
@@ -1036,6 +1048,8 @@ test('lease loss returns 409 without compensation or later destructive writes', 
     assert.equal(response.body.error.code, 'DELETE_IN_PROGRESS');
     assert.equal(stolen, true);
     assert.equal(videoUpdates, 1);
+    assert.equal(admissionUpdates, 2);
+    assert.equal(updatesAfterLeaseLoss, 0);
     assert.equal(permissionDeletes, 0);
     assert.equal(permissionRestores, 0);
     assert.equal(videoDeletes, 0);
@@ -1107,5 +1121,27 @@ test('five failed attempts prevent a sixth destructive attempt', async () => {
     assert.equal(journal.stage, 'needs_review');
     assert.ok((await stat(filePath)).size > 0);
     await rm(filePath, { force: true });
+  });
+});
+
+test('two owners upload the same filename independently', async () => {
+  await withUser(async ({user,token}) => {
+    const other = await User.create({email: randomUUID()+'@example.test', passwordHash:'hash',name:'Other'});
+    const second = await signAccessToken(other._id);
+    const bytes = await sampleBytes();
+    const a = await sendUpload(app,token,bytes);
+    const b = await sendUpload(app,second,bytes);
+    assert.equal(a.status,201); assert.equal(b.status,201);
+    assert.notEqual(a.body.video.filePath,b.body.video.filePath);
+    assert.equal(String(a.body.video.userId),user.id);
+    await request(app).get('/api/videos/'+b.body.video._id).set('Authorization','Bearer '+token).expect(404);
+    await request(app).delete('/api/videos/'+a.body.video._id).set('Authorization','Bearer '+token).expect(204);
+    assert.deepEqual(await readFile(b.body.video.filePath),bytes);
+    await request(app).get('/api/storage').expect(401);
+    const empty = await request(app).get('/api/storage').set('Authorization','Bearer '+token).expect(200);
+    const occupied = await request(app).get('/api/storage').set('Authorization','Bearer '+second).expect(200);
+    assert.equal(empty.body.managedBytes,0);
+    assert.equal(occupied.body.managedBytes,bytes.length);
+    await request(app).delete('/api/videos/'+b.body.video._id).set('Authorization','Bearer '+second).expect(204);
   });
 });

@@ -1,8 +1,10 @@
+import { ownedJob, withAccount } from '../services/accountLifecycle.js';
 import mongoose from 'mongoose';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { env } from '../config/env.js';
-import { IngestOutbox, Video, VideoDeletionJournal } from '../models/media.js';
+import { IngestOutbox, Video, VideoDeletionJournal, VideoLease } from '../models/media.js';
+import { withSourceAdmission } from './sourceAdmission.js';
 import { claimVideoLease, heartbeatVideoLease, releaseVideoLease } from './videoLease.js';
 import { ingestJobId, ingestSteps, markIngestStep } from './ingestOutbox.js';
 import { ingestStep } from './ingestMedia.js';
@@ -14,6 +16,7 @@ const pollMs = 5_000;
 async function allowed(outbox) {
   const key = { userId: outbox.userId, videoId: outbox.videoId };
   if (await VideoDeletionJournal.exists(key)) return false;
+  if (await VideoLease.exists({ ...key, kind: 'delete' })) return false;
   return Boolean(await Video.exists({ _id: outbox.videoId, userId: outbox.userId,
     status: { $ne: 'deleting' } }));
 }
@@ -23,7 +26,8 @@ export async function dispatchIngestOutbox(queue) {
   let firstError;
   for (const outbox of rows) {
     try {
-      if (!await allowed(outbox)) continue;
+      await withAccount(outbox.userId,'dispatch',() => withSourceAdmission(outbox.userId, [outbox.videoId], async () => {
+      if (!await allowed(outbox)) return;
       for (const step of ingestSteps) {
         const state = outbox.steps?.[step];
         if (state === 'completed') continue;
@@ -47,12 +51,14 @@ export async function dispatchIngestOutbox(queue) {
         await recordIngestProgress(outbox, step, 'queued');
         break;
       }
-    } catch (error) { firstError ||= error; }
+      }));
+    } catch (error) { if (error.code !== 'ACCOUNT_UNAVAILABLE') firstError ||= error; }
   }
   if (firstError) throw firstError;
 }
 
-export async function processIngestJob(job, _token, workerSignal) {
+export const processIngestJob = ownedJob('ingestWorker', runJob);
+async function runJob(job, _token, workerSignal) {
   const { outboxId, userId, videoId, generationId, step } = job.data;
   if (!mongoose.isValidObjectId(outboxId) || !mongoose.isValidObjectId(userId) ||
       !mongoose.isValidObjectId(videoId) || !ingestSteps.includes(step)) throw new Error('Invalid ingest job');
@@ -101,14 +107,14 @@ export async function startIngestWorker() {
   worker.on('failed', (job, error) => {
     console.error(`Ingest job ${job?.id || 'unknown'} failed: ${error.message}`);
     if (job?.attemptsMade >= 3) {
-      void IngestOutbox.findOne({ _id: job.data.outboxId, userId: job.data.userId,
+      void withAccount(job.data.userId,'ingestFailure',()=>withSourceAdmission(job.data.userId, [job.data.videoId], () => IngestOutbox.findOne({ _id: job.data.outboxId, userId: job.data.userId,
         videoId: job.data.videoId, generationId: job.data.generationId })
         .then(async (outbox) => {
-          if (!outbox) return;
+          if (!outbox || !await allowed(outbox)) return;
           await markIngestStep(outbox, job.data.step, 'needs_review', error.message);
           await recordIngestProgress(outbox, job.data.step, 'needs_review',
             job.attemptsMade, error.message);
-        })
+        })))
         .catch((markError) => console.error('Could not mark ingest for review:', markError.message));
     }
   });

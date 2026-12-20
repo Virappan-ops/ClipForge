@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import presets from '../../../../shared/edl/caption-presets.v1.json';
+import { Input } from '../ui/Input.jsx';
+import { AnimatedSelect } from '../ui/Select.jsx';
+import { Button } from '../ui/Surfaces.jsx';
 
 export default function CaptionsPanel({ caption, edl, onChange, locked }) {
   const [page, setPage] = useState(0);
@@ -27,19 +30,17 @@ export default function CaptionsPanel({ caption, edl, onChange, locked }) {
   return <section aria-label="Captions"><h2>Captions</h2>
     {caption.error && <p role="alert">{caption.error}</p>}
     <fieldset disabled={locked || caption.loading}>
-      {!config && <button onClick={caption.selectTranscript}>Enable captions from transcript</button>}
+      {!config && <Button type="button" variant="primary" onClick={caption.selectTranscript}>Enable captions from transcript</Button>}
       {config && <>
         <label><input type="checkbox" checked={config.enabled !== false}
           onChange={event => update({enabled:event.target.checked})} />Enable captions</label>
-        <label>Caption preset <select value={config.presetId} onChange={event => update({presetId:event.target.value})}>
-          {Object.entries(presets).map(([id,preset]) => <option key={id} value={id}>{preset.label}</option>)}
-        </select></label>
-        <button onClick={() => {
+        <label>Caption preset <AnimatedSelect aria-label="Caption preset" value={config.presetId} onValueChange={presetId => update({presetId})} options={Object.entries(presets).map(([id,preset]) => ({ value: id, label: preset.label }))} /></label>
+        <Button type="button" variant="secondary" onClick={() => {
           if (window.confirm('Select the latest transcript and replace the current word edits?')) {
             setPage(0);
             void caption.selectTranscript();
           }
-        }}>Reselect transcript</button>
+        }}>Reselect transcript</Button>
       </>}
       {config && !caption.matched && <p role="status">The pinned transcript is loading or unavailable. Reselect it if it changed.</p>}
       {caption.matched && <>
@@ -47,16 +48,16 @@ export default function CaptionsPanel({ caption, edl, onChange, locked }) {
         {caption.words.slice(current*size,(current+1)*size).map(word => {
           const value = overrides.get(word.key) ?? word;
           return <form key={JSON.stringify(value)} aria-label={'Caption word '+word.key} onSubmit={event => save(event,word)}>
-            <label>Word <input name="text" defaultValue={value.w} maxLength={180} /></label>
-            <label>Start <input name="start" type="number" min="0" step="any" defaultValue={value.s} required
+            <label>Word <Input name="text" defaultValue={value.w} maxLength={180} /></label>
+            <label>Start <Input name="start" type="number" min="0" step="any" defaultValue={value.s} required
               onInput={event => event.target.form.elements.end.setCustomValidity('')} /></label>
-            <label>End <input name="end" type="number" min="0" max={edl.assets[0].duration}
+            <label>End <Input name="end" type="number" min="0" max={edl.assets[0].duration}
               step="any" defaultValue={value.e} required onInput={event => event.target.setCustomValidity('')} /></label>
-            <button>Apply word edit</button>
+            <Button type="submit" variant="secondary">Apply word edit</Button>
           </form>;
         })}
-        <button disabled={current===0} onClick={() => setPage(current-1)}>Previous words</button>
-        <button disabled={(current+1)*size>=caption.words.length} onClick={() => setPage(current+1)}>Next words</button>
+        <Button type="button" variant="secondary" disabled={current===0} onClick={() => setPage(current-1)}>Previous words</Button>
+        <Button type="button" variant="secondary" disabled={(current+1)*size>=caption.words.length} onClick={() => setPage(current+1)}>Next words</Button>
       </>}
     </fieldset>
   </section>;

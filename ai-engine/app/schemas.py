@@ -107,6 +107,10 @@ class CandidateWindow(StrictModel):
 
 class VisionParams(StrictModel):
     windows: list[CandidateWindow]
+    maxFrames: int | None = Field(default=None, ge=1, le=160, strict=True)
+    allowPartial: bool = Field(default=False, strict=True)
+    provider: Literal["ollama", "gemini"] | None = None
+    useOllamaOnly: bool = Field(default=False, strict=True)
 
 
 class VisionJob(Request):
@@ -139,3 +143,5 @@ class ProviderHealth(BaseModel):
 class Health(BaseModel):
     providers: dict[str, ProviderHealth]
     gpuMemoryMiB: dict[str, int] | None
+    gpuLock: Literal["idle", "busy", "recovery_required", "unavailable"] | None = None
+    ollamaReachable: bool | None = None

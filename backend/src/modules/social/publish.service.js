@@ -1,9 +1,10 @@
 import { open, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { AuditLog } from '../../models/operations.js';
-import { PermissionRecord } from '../../models/media.js';
+import { PermissionRecord, VideoLease } from '../../models/media.js';
 import { Post, SocialAccount } from '../../models/social.js';
 import { Short } from '../../models/shorts.js';
 import { HttpError } from '../../utils/httpError.js';
@@ -30,6 +31,28 @@ export const changeInput = z.strictObject({
   confirm:z.literal(true),checklist:confirmations,action:z.enum(['public','schedule']),
   publishAt:z.iso.datetime().optional(),
 });
+export const batchScheduleInput = z.strictObject({
+  accountId: objectId,
+  startAt: z.iso.datetime({ offset: true }),
+  intervalMinutes: z.number().int().min(15).max(10080).default(120),
+  checklist: confirmations,
+  madeForKids: z.boolean(),
+  synthetic: z.boolean(),
+  paidPromotion: z.boolean(),
+  items: z.array(z.strictObject({
+    shortId: objectId,
+    title: metadataInput.shape.title,
+    description: metadataInput.shape.description,
+    hashtags: metadataInput.shape.hashtags.default([]),
+    uploadAt: z.iso.datetime({ offset: true }).optional(),
+  })).min(1).max(10).refine((items) => new Set(items.map((i) => i.shortId)).size === items.length, 'Duplicate Short IDs'),
+});
+export const updateQueuedPostInput = z.strictObject({
+  uploadAt: z.iso.datetime({ offset: true }).optional(),
+  title: metadataInput.shape.title.optional(),
+  description: metadataInput.shape.description.optional(),
+  hashtags: metadataInput.shape.hashtags.optional(),
+}).refine((val) => Object.keys(val).length > 0, 'Provide at least one field to update');
 export const missing = () => new HttpError(404,'NOT_FOUND','Social Hub resource unavailable');
 export const reconnect = () => new HttpError(409,'RECONNECT_REQUIRED','Connect the destination YouTube channel again');
 export const ownerKey = (userId,id) => ({userId,_id:id});
@@ -184,7 +207,41 @@ export async function checkedRender(post,source) {
   } catch (error) { await handle.close(); throw error; }
 }
 
-export async function queuePrivate(userId,input) {
+async function withShortPublishing(userId, shortId, work) {
+  const token = randomUUID();
+  const durable = { writeConcern: { w: 'majority', j: true } };
+  const row = await Short.updateOne({ userId, _id: shortId, status: 'ready', deletion: { $exists: false } },
+    { $addToSet: { publishingClaims: token } }, durable);
+  if (!row.matchedCount) throw new HttpError(409, 'SHORT_UNAVAILABLE', 'A ready, non-deleting Short is required');
+  try {
+    const result = await work();
+    await Short.updateOne({ userId, _id: shortId, publishingClaims: token }, { $pull: { publishingClaims: token } }, durable);
+    return result;
+  } catch (error) {
+    // An uncertain write retains its admission evidence for guarded offline review.
+    if (!/^Mongo/.test(error?.name ?? '') && !error.writeConcernError) {
+      await Short.updateOne({ userId, _id: shortId, publishingClaims: token }, { $pull: { publishingClaims: token } }, durable);
+    }
+    throw error;
+  }
+}
+
+export async function recoverShortPublishing({ userId, shortId, expectedToken, confirmExecutorsStopped }) {
+  const fail = () => new HttpError(409, 'NEEDS_RECOVERY', 'Stop prior API/worker executors and supply the exact publication admission token');
+  if (confirmExecutorsStopped !== true || !expectedToken) throw fail();
+  const row = await Short.findOne({ userId, _id: shortId, publishingClaims: expectedToken }).lean();
+  if (!row || await VideoLease.exists({ userId, videoId: row.videoId }) ||
+      await Post.exists({ userId, shortId, $or: [ { claim: { $type: 'string' } },
+        { status: { $in: ['uploading', 'publishing', 'needs_review'] } }, { sessionStarting: true } ] })) throw fail();
+  const result = await Short.updateOne({ userId, _id: shortId, publishingClaims: expectedToken },
+    { $pull: { publishingClaims: expectedToken } }, { writeConcern: { w: 'majority', j: true } });
+  if (!result.matchedCount) throw fail();
+}
+
+export async function queuePrivate(userId, input) {
+  return withShortPublishing(userId, input.shortId, () => queuePrivateAdmitted(userId, input));
+}
+async function queuePrivateAdmitted(userId,input) {
   const account = await connectedAccount(userId,input.accountId);
   const source = await sourceForPublish(userId,input.shortId);
   const {short,attribution,file} = source;
@@ -227,6 +284,11 @@ export async function queuePrivate(userId,input) {
 }
 
 export async function retryPrivateUpload(userId,id) {
+  const row = await Post.findOne(ownerKey(userId, id));
+  if (!row) throw missing();
+  return withShortPublishing(userId, row.shortId, () => retryPrivateAdmitted(userId, id));
+}
+async function retryPrivateAdmitted(userId,id) {
   const key = ownerKey(userId,id);
   const row = await Post.findOne(key);
   if (!row) throw missing();
@@ -254,6 +316,11 @@ export function futureDate(value) {
 }
 
 export async function queueVisibility(userId,id,input) {
+  const row = await Post.findOne(ownerKey(userId, id));
+  if (!row) throw missing();
+  return withShortPublishing(userId, row.shortId, () => queueVisibilityAdmitted(userId, id, input));
+}
+async function queueVisibilityAdmitted(userId,id,input) {
   const key = ownerKey(userId,id);
   const row = await Post.findOne(key);
   if (!row) throw missing();
@@ -269,4 +336,177 @@ export async function queueVisibility(userId,id,input) {
     {returnDocument:'after'});
   if (!post) throw new HttpError(409,'POST_CHANGED','Refresh the post status');
   return post;
+}
+
+export async function publishReadiness(userId, shortId) {
+  const short = await Short.findOne(ownerKey(userId, shortId)).lean();
+  if (!short) throw missing();
+
+  let renderedMp4Ready = false;
+  try {
+    await readyShortPath(short);
+    renderedMp4Ready = true;
+  } catch { /* reported cleanly in checklist */ }
+
+  let permissionAttested = false;
+  let attributionResolved = false;
+  let attribution = '';
+  let sourceError = null;
+  try {
+    const video = await availableVideo({ userId, videoId: short.videoId });
+    const permission = await PermissionRecord.findOne({ userId, videoId: video._id }).lean();
+    permissionAttested = Boolean(
+      permission
+      && ['licensed', 'public-domain', 'self-recorded'].includes(permission.type)
+      && permission.attestedAt
+      && permission.attestedBy,
+    );
+    const credit = [permission?.creatorName, permission?.sourceUrl].filter(Boolean).join(' — ');
+    attribution = credit ? `Source: ${credit}` : '';
+    attributionResolved = permission?.type !== 'licensed' || Boolean(credit);
+  } catch (err) {
+    sourceError = err?.message || 'Source video unavailable';
+  }
+
+  const [connectedCount, existingPosts] = await Promise.all([
+    SocialAccount.countDocuments({ userId, platform: 'youtube', status: 'connected' }),
+    Post.find({ userId, shortId: short._id, platform: 'youtube', status: { $ne: 'cancelled' } })
+      .sort({ updatedAt: -1 })
+      .limit(5)
+      .lean(),
+  ]);
+
+  const titleOk = typeof short.title === 'string' && short.title.trim().length > 0 && short.title.trim().length <= 100 && !/[<>]/.test(short.title);
+  let descOk = true;
+  try {
+    withAttribution(short.description || '', attribution);
+  } catch {
+    descOk = false;
+  }
+
+  const checks = {
+    renderedMp4Ready,
+    permissionAttested,
+    attributionResolved,
+    youtubeConnected: connectedCount > 0,
+    metadataComplete: titleOk && descOk,
+  };
+
+  const blockers = [];
+  if (!checks.renderedMp4Ready) blockers.push('Rendered MP4 is not ready yet.');
+  if (sourceError) blockers.push(sourceError);
+  if (!checks.permissionAttested) blockers.push('Source video permission must be attested before publishing.');
+  if (!checks.attributionResolved) blockers.push('Licensed source requires creator or URL attribution.');
+  if (!checks.youtubeConnected) blockers.push('Connect a YouTube channel in Social Accounts.');
+  if (!checks.metadataComplete) blockers.push('Review title and description length/characters.');
+
+  return {
+    shortId: String(short._id),
+    ready: Object.values(checks).every(Boolean),
+    checks,
+    blockers,
+    attribution,
+    existingPosts: existingPosts.map(publicPost),
+  };
+}
+
+export async function batchQueuePrivate(userId, input) {
+  await connectedAccount(userId, input.accountId);
+  const baseTime = futureDate(input.startAt);
+  const results = [];
+
+  for (let i = 0; i < input.items.length; i += 1) {
+    const item = input.items[i];
+    const slotTime = item.uploadAt
+      ? futureDate(item.uploadAt).toISOString()
+      : new Date(baseTime.getTime() + i * input.intervalMinutes * 60_000).toISOString();
+    try {
+      const post = await queuePrivate(userId, {
+        shortId: item.shortId,
+        accountId: input.accountId,
+        title: item.title,
+        description: item.description,
+        hashtags: item.hashtags ?? [],
+        uploadAt: slotTime,
+        checklist: input.checklist,
+        madeForKids: input.madeForKids,
+        synthetic: input.synthetic,
+        paidPromotion: input.paidPromotion,
+      });
+      results.push({ shortId: item.shortId, ok: true, post: publicPost(post), error: null, code: null });
+    } catch (error) {
+      results.push({
+        shortId: item.shortId,
+        ok: false,
+        post: null,
+        error: error?.message || 'Could not schedule Short',
+        code: error?.code || 'SCHEDULE_FAILED',
+      });
+    }
+  }
+  return { results };
+}
+
+const queuedMutablePredicate = {
+  platform: 'youtube',
+  status: 'queued',
+  action: 'upload',
+  visibility: 'private',
+  remoteId: null,
+  claim: null,
+  sessionStarting: { $ne: true },
+  sessionEnc: { $exists: false },
+};
+
+export async function rescheduleQueuedPost(userId, postId, input) {
+  const key = ownerKey(userId, postId);
+  const row = await Post.findOne(key).select('+sessionEnc');
+  if (!row) throw missing();
+  if (row.status !== 'queued' || row.action !== 'upload' || row.claim || row.remoteId || row.sessionStarting || row.sessionEnc) {
+    throw new HttpError(409, 'UPLOAD_IN_PROGRESS', 'This upload has already started or cannot be edited in its current state');
+  }
+
+  const nextSet = {};
+  if (input.uploadAt !== undefined) {
+    nextSet.uploadAt = futureDate(input.uploadAt);
+  }
+  if (input.title !== undefined) nextSet.title = input.title;
+  if (input.description !== undefined) nextSet.description = withAttribution(input.description, row.attribution || '');
+  if (input.hashtags !== undefined) nextSet.hashtags = input.hashtags;
+
+  const updated = await Post.findOneAndUpdate(
+    { ...key, ...queuedMutablePredicate, delivery: row.delivery },
+    { $set: nextSet, $inc: { delivery: 1 } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) {
+    throw new HttpError(409, 'UPLOAD_IN_PROGRESS', 'Upload state changed concurrently; refresh and check its status');
+  }
+  await audit(userId, 'youtube.upload_rescheduled', updated.id, { uploadAt: updated.uploadAt });
+  return updated;
+}
+
+export async function cancelQueuedPost(userId, postId) {
+  const key = ownerKey(userId, postId);
+  const row = await Post.findOne(key).select('+sessionEnc');
+  if (!row) throw missing();
+  if (row.status === 'cancelled') return row;
+  if (row.status !== 'queued' || row.action !== 'upload' || row.claim || row.remoteId || row.sessionStarting || row.sessionEnc) {
+    throw new HttpError(409, 'UPLOAD_IN_PROGRESS', 'Upload has already started or completed and cannot be cancelled');
+  }
+
+  const cancelled = await Post.findOneAndUpdate(
+    { ...key, ...queuedMutablePredicate, delivery: row.delivery },
+    {
+      $set: { status: 'cancelled' },
+      $unset: { idempotencyKey: 1, uploadAt: 1, scheduledAt: 1, nextAttemptAt: 1, error: 1 },
+      $inc: { delivery: 1 },
+    },
+    { returnDocument: 'after' },
+  );
+  if (!cancelled) {
+    throw new HttpError(409, 'UPLOAD_IN_PROGRESS', 'Upload was claimed by the publish worker before cancellation');
+  }
+  await audit(userId, 'youtube.upload_cancelled', cancelled.id, { shortId: String(cancelled.shortId) });
+  return cancelled;
 }

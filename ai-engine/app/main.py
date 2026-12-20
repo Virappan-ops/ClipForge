@@ -24,7 +24,8 @@ from .scoring import ScoreJob, score_job
 def create_app(transport=None):
     @asynccontextmanager
     async def lifespan(api):
-        async with httpx.AsyncClient(timeout=30, transport=transport, trust_env=False) as client:
+        timeout = httpx.Timeout(connect=5.0, read=None, write=30.0, pool=10.0)
+        async with httpx.AsyncClient(timeout=timeout, transport=transport, trust_env=False) as client:
             redis = Redis.from_url(redis_url(),
                                    decode_responses=True, socket_timeout=3, socket_connect_timeout=3,
                                    retry=Retry(NoBackoff(), 0))

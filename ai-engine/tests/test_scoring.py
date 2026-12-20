@@ -353,3 +353,71 @@ def test_cancel_running_score_job(monkeypatch, tmp_path, mock_gpu):
             assert "result" not in (await api.get(url)).json()
 
     asyncio.run(check())
+
+
+def test_chunked_rerank_single_gpu_session_partial_batch_and_compact_words(monkeypatch, tmp_path):
+    ops, batches = [], []
+
+    async def fake_command(self, op, token="", job=""):
+        ops.append(op)
+        return "ok"
+
+    monkeypatch.setattr(GpuLock, "command", fake_command)
+    p = params()
+    p["analysis"]["signals"] = {"motion": [1.0] * 30, "transcript_hype": [1.0] * 30, "audio_energy": [1.0] * 30}
+    p["analysis"]["candidates"] = [{"id": f"c{i:02}", "start": 10, "end": 18} for i in range(6)]
+    p["words"] = [{"w": f"w{i}", "s": 10 + i * 0.1, "e": 10.05 + i * 0.1, "c": 0.9} for i in range(50)]
+    p["rerankBatchSize"] = 4
+
+    def reply(request):
+        body = json.loads(request.content)
+        _, batch = json.loads(body["messages"][0]["content"])
+        batches.append(([x["id"] for x in batch], body["keep_alive"], body["options"]))
+        assert "..." in batch[0]["transcript"]
+        if len(batches) == 1:
+            rows = [{"id": x["id"], "hook": 0.8, "flow": 0.9, "payoff": 1.0, "reason": "Great pace."} for x in batch]
+            return httpx.Response(200, json={"done": True, "message": {"content": json.dumps(rows)}})
+        return httpx.Response(200, json={"done": True, "message": {"content": json.dumps([{"id": "wrong", "hook": 1, "flow": 1, "payoff": 1, "reason": "bad"}])}})
+
+    async def check():
+        async with engine(monkeypatch, tmp_path, reply) as api:
+            status = await terminal(api, await submit(api, p))
+            assert status["state"] == "completed", status
+            res = status["result"]
+            assert res["rerankSummary"]["status"] == "partial"
+            assert res["rerankSummary"]["attempted"] == 6
+            assert res["rerankSummary"]["completed"] == 4
+            assert res["rerankSummary"]["failed"] == 2
+            by_id = {m["candidateId"]: m for m in res["moments"]}
+            assert by_id["c00"]["rerankStatus"] == "completed"
+            assert by_id["c04"]["rerankStatus"] == "unavailable"
+            assert ops == ["claim", "release"]
+            assert batches[0][0] == ["c00", "c01", "c02", "c03"] and batches[0][1] == "60s"
+            assert batches[0][2] == {"num_ctx": 2048, "num_predict": 768, "temperature": 0, "repeat_penalty": 1.15}
+            assert batches[1][0] == ["c04", "c05"] and batches[1][1] == 0
+
+    asyncio.run(check())
+
+@pytest.mark.parametrize("status", [200, 429])
+def test_explicit_cloud_rerank_no_gpu_and_quota_fallback(monkeypatch, tmp_path, status):
+    async def deny(*args):
+        pytest.fail("Unexpected GPU claim")
+
+    def reply(request):
+        assert request.url.host == "generativelanguage.googleapis.com"
+        rows = [{"id": "x", "hook": 1, "flow": 1, "payoff": 1, "reason": "Clear action"}]
+        return httpx.Response(status, json={"candidates": [{"content": {"parts": [{"text": json.dumps(rows)}]}}]})
+
+    monkeypatch.setattr(GpuLock, "command", deny)
+    monkeypatch.setenv("GEMINI_API_KEY", "mock-only")
+    monkeypatch.setenv("GEMINI_MODEL", "synthetic")
+
+    async def check():
+        async with engine(monkeypatch, tmp_path, reply) as api:
+            result = await terminal(api, await submit(api, {**params(), "provider": "gemini"}))
+            moment, = result["result"]["moments"]
+            assert moment["rerankStatus"] == ("completed" if status == 200 else "unavailable")
+            if status == 429:
+                assert "429" in str(result["result"]["rerankSummary"]["errors"])
+
+    asyncio.run(check())

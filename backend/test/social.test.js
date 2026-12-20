@@ -1,3 +1,4 @@
+import { beginDeletion } from '../src/services/accountLifecycle.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes,randomUUID } from 'node:crypto';
@@ -26,6 +27,7 @@ const {scope}=await import('../src/modules/social/youtube.oauth.js');
 const {processPublish,dispatchPublish}=await import('../src/jobs/publishWorker.js');
 const {createYouTube,unknown,transient}=await import('../src/modules/social/youtube.publisher.js');
 const {accessToken,connectedAccount}=await import('../src/modules/social/publish.service.js');
+const {deleteShortForUser}=await import('../src/modules/shorts/shorts.delete.js');
 
 let owner,other,auth,foreign,source,video,account;
 const outputs=[];
@@ -77,6 +79,36 @@ async function ready() {
 }
 const payload = short => ({...metadata,shortId:short.id,accountId:account.id,checklist,
   madeForKids:false,synthetic:false,paidPromotion:false});
+
+test('publication admission and Short deletion exclude each other without altering the accepted Post',async()=>{
+  const short=await ready();
+  const original=Post.create;
+  let entered, resume;
+  const enteredPromise=new Promise(resolve=>{entered=resolve;});
+  const gate=new Promise(resolve=>{resume=resolve;});
+  Post.create=async function(...args){entered();await gate;return original.apply(this,args);};
+  let pending;
+  try {
+    pending=start(payload(short)).then(response=>response);
+    await enteredPromise;
+    assert.equal((await Short.findById(short.id)).publishingClaims.length,1);
+    await assert.rejects(deleteShortForUser(owner.id,short.id),{code:'SHORT_IN_USE'});
+    resume();
+    const accepted=await pending;
+    assert.equal(accepted.status,202);
+    const row=await Post.findById(accepted.body.post.id).lean();
+    await assert.rejects(deleteShortForUser(owner.id,short.id),{code:'SHORT_IN_USE'});
+    assert.equal((await Short.findById(short.id)).status,'ready');
+    assert.deepEqual(await Post.findById(row._id).lean(),row);
+  } finally {resume();Post.create=original;if(pending)await pending;}
+
+  const deleted=await ready();
+  await deleteShortForUser(owner.id,deleted.id);
+  const blocked=await start(payload(deleted));
+  assert.equal(blocked.status,409);
+  assert.equal(blocked.body.error.code,'SHORT_UNAVAILABLE');
+  assert.equal(await Post.exists({userId:owner.id,shortId:deleted.id}),null);
+});
 const start=(body,headers=auth)=>requestApi().post('/api/social/posts').set(headers).send(body);
 const retry=(post,headers=auth)=>requestApi().post('/api/social/posts/'+post.id+'/retry').set(headers);
 const workerJob=(post,delivery=1)=>({data:{userId:owner.id,postId:post.id,delivery}});
@@ -240,10 +272,11 @@ test('checklist, attribution, source permission, parallel idempotency and owner-
 test('a lost final upload response cannot start another insert, even after worker restart', async () => {
   const short=await ready();
   const {body:{post}}=await start(payload(short)).expect(202);
-  let inserts=0;
+  let inserts=0, duringDispatch;
   const youtube=createYouTube(async (_url,options)=>{
     if (options.method==='POST') {
       inserts++;
+      duringDispatch = await beginDeletion(owner.id);
       assert.equal(JSON.parse(options.body).status.privacyStatus,'private');
       return new Response(null,{headers:{Location:session}});
     }
@@ -252,6 +285,9 @@ test('a lost final upload response cannot start another insert, even after worke
   await Promise.all([processPublish(workerJob(post),{youtube}),processPublish(workerJob(post),{youtube})]);
   await processPublish(workerJob(post),{youtube});
   const saved=await postRow(post);
+  assert.ok(await User.exists({_id:owner.id,'accountOperations.kind':'publish:'+post.id+':1'}));
+  assert.equal(duringDispatch,false);
+  assert.equal(await beginDeletion(owner.id),false);
   assert.equal(saved.status,'needs_review');
   assert.equal(saved.remoteId,undefined);
   assert.ok(saved.sessionEnc && !saved.sessionEnc.includes('upload_id'));

@@ -9,6 +9,17 @@ test('gallery offers review actions only in eligible states', () => {
   assert.deepEqual(shortActions({status:'approved',canRetry:true}),['retry','reject']);
   for (const status of ['ready','rejected','rendering']) assert.deepEqual(shortActions({ status }),[]);
 });
+
+test('Short deletion sends only an authenticated identifier and surfaces protected-cleanup conflicts', async t => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.pathname, '/api/shorts/owned-short');
+    assert.equal(init.method, 'DELETE');
+    assert.equal(init.headers.Authorization, 'Bearer owner');
+    assert.equal(init.body, undefined);
+    return Response.json({ error: { code: 'SHORT_IN_USE', message: 'Wait for publishing to finish' } }, { status: 409 });
+  });
+  await assert.rejects(shortsApi.remove('owner', 'owned-short'), { code: 'SHORT_IN_USE', status: 409 });
+});
 test('gallery sends bearer headers, selected layout and expected delivery; private MP4 is a Blob', async t => {
   const calls = [];
   t.mock.method(globalThis,'fetch',async (url, init) => {

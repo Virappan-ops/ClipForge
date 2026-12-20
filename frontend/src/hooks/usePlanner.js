@@ -23,5 +23,21 @@ export function usePlanner(token,days,page,shortId) {
   const attribution = useQuery(query('attribution',api=>api.preflight(shortId),[shortId],Boolean(shortId)));
   const schedule = useMutation({mutationFn:input=>socialApi(token).upload(input),
     onSuccess:()=>client.invalidateQueries({queryKey:['planner',token,'calendar']})});
-  return {shorts,accounts,calendar,attribution,schedule};
+  const batchSchedule = useMutation({mutationFn:input=>socialApi(token).batchSchedule(input),
+    onSuccess:()=>{
+      void client.invalidateQueries({queryKey:['planner',token,'calendar']});
+      void client.invalidateQueries({queryKey:['shorts-social-posts']});
+    }});
+  const updatePost = useMutation({mutationFn:({id,...body})=>socialApi(token).updatePost(id,body),
+    onSuccess:()=>{
+      void client.invalidateQueries({queryKey:['planner',token,'calendar']});
+      void client.invalidateQueries({queryKey:['shorts-social-posts']});
+    }});
+  const cancelPost = useMutation({mutationFn:id=>socialApi(token).cancelPost(id),
+    onSuccess:()=>{
+      void client.invalidateQueries({queryKey:['planner',token,'calendar']});
+      void client.invalidateQueries({queryKey:['shorts-social-posts']});
+      void client.invalidateQueries({queryKey:['background-tasks']});
+    }});
+  return {shorts,accounts,calendar,attribution,schedule,batchSchedule,updatePost,cancelPost};
 }

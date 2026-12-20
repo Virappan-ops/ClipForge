@@ -6,9 +6,12 @@ import { PermissionRecord, Video, VideoDeletionJournal } from '../../models/medi
 import { HttpError } from '../../utils/httpError.js';
 import { assertStoredPath, assertQuarantinePath, quarantinePath,
   quarantineRoot, removeQuarantinedFile } from './videos.storage.js';
-import { hasAnyVideoReference, hasOtherVideoReference } from './videos.references.js';
+import { hasAnyVideoReference, hasOtherVideoReference, loadVideoUsageMap } from './videos.references.js';
 import { claimVideoLease, heartbeatVideoLease, releaseVideoLease } from '../../jobs/videoLease.js';
+import { withAccount } from '../../services/accountLifecycle.js';
 import { assertNoOutstandingAnalysis, cleanupVideoAnalysis } from '../analysis/analysis.cleanup.js';
+import { invalidateVideoTimelineCache } from './videos.timelineMedia.js';
+import { clearIngestDeliveries } from '../../jobs/ingestOutbox.js';
 
 const maxFailures = 5;
 const leaseMs = 15000;
@@ -181,15 +184,18 @@ async function recordFailure(journal, token, error) {
 export async function deleteVideoForUser(userId, videoId, {
   moveFile = rename, removeFile = removeQuarantinedFile,
 } = {}) {
-  if (!mongoose.isValidObjectId(videoId)) throw missing();
-  const operationLease = await claimVideoLease(userId, videoId, 'delete');
-  const operationHeartbeat = heartbeatVideoLease(operationLease);
-  try {
-    return await deleteWithOperationLease(userId, videoId, { moveFile, removeFile }, operationHeartbeat);
-  } finally {
-    await operationHeartbeat.stop();
-    await releaseVideoLease(operationLease);
-  }
+  return withAccount(userId, 'video-delete', async () => {
+    if (!mongoose.isValidObjectId(videoId)) throw missing();
+    invalidateVideoTimelineCache(userId, videoId);
+    const operationLease = await claimVideoLease(userId, videoId, 'delete');
+    const operationHeartbeat = heartbeatVideoLease(operationLease);
+    try {
+      return await deleteWithOperationLease(userId, videoId, { moveFile, removeFile }, operationHeartbeat);
+    } finally {
+      await operationHeartbeat.stop();
+      await releaseVideoLease(operationLease);
+    }
+  });
 }
 
 async function deleteWithOperationLease(userId, videoId, { moveFile, removeFile }, operationHeartbeat) {
@@ -201,6 +207,14 @@ async function deleteWithOperationLease(userId, videoId, { moveFile, removeFile 
   if (!journal) {
     await operationHeartbeat.verify();
     await assertNoOutstandingAnalysis(key);
+    const { usageByVideoId, activeRender } = await loadVideoUsageMap(userId, [String(videoId)]);
+    const projects = usageByVideoId.get(String(videoId)) ?? [];
+    if (projects.length > 0) {
+      throw new HttpError(409, 'VIDEO_IN_USE', 'Remove this video from your timeline edits before deleting the file.', { projects });
+    }
+    if (activeRender) {
+      throw new HttpError(409, 'RENDER_IN_PROGRESS', 'Wait for the active export to finish before deleting this video.');
+    }
     const video = await Video.findOne({ _id: videoId, userId });
     if (!video) throw missing();
     const permissions = await PermissionRecord.find(key).lean();
@@ -314,6 +328,7 @@ async function deleteWithOperationLease(userId, videoId, { moveFile, removeFile 
       }
       if (await Video.exists({ _id: videoId, userId }) ||
           await PermissionRecord.exists(key)) throw new Error('Database records remain during purge');
+      await clearIngestDeliveries(key, verifyOwner);
       await purgeFiles(files, verifyOwner, (filePath) => removeFile(filePath, journal.operationId));
       await advance(journal, token, 'files_deleted');
       if (files.length) {

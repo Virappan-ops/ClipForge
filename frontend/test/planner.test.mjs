@@ -19,7 +19,7 @@ test('planner keeps the private upload and public release labels and timestamps 
 
 test('a fully checked Planner form submits separate audience disclosure and confirmation values',async()=>{
   const page = new URL('../src/pages/planner/Page.jsx',import.meta.url);
-  assert.match(await readFile(page,'utf8'),/<select name="madeForKids" required>/);
+  assert.match(await readFile(page,'utf8'),/<(?:select|AnimatedSelect)[\s\S]*?name="madeForKids"[\s\S]*?required/);
   const vite = await createServer({root:fileURLToPath(new URL('../',import.meta.url)),configFile:false,
     server:{middlewareMode:true,watch:null,ws:false},optimizeDeps:{noDiscovery:true},appType:'custom'});
   try {

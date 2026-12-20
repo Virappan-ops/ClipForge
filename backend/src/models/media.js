@@ -22,6 +22,7 @@ const videoSchema = ownedSchema({
   status: { type: String, default: 'uploaded' },
   permissionId: Schema.Types.ObjectId,
   analysisStatus: String,
+  sourceAdmission: Schema.Types.Mixed,
   error: String,
 });
 export const Video = mongoose.model('Video', videoSchema);
@@ -65,7 +66,7 @@ export const VideoDeletionJournal = mongoose.model('VideoDeletionJournal', video
 
 const videoLeaseSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
-  kind: { type: String, required: true, enum: ['ingest', 'delete', 'analyze'] },
+  kind: { type: String, required: true, enum: ['ingest', 'delete', 'analyze', 'render'] },
   token: { type: String, required: true },
   ownerId: { type: String, required: true },
   leaseUntil: { type: Date, required: true },
@@ -134,6 +135,9 @@ const momentSchema = ownedSchema({
   candidateId: String,
   rerankStatus: String,
   confidenceLabel: String,
+  suggestedTitle: String,
+  suggestedDescription: String,
+  suggestedHashtags: [String],
 });
 momentSchema.index({ userId: 1, videoId: 1, analysisRunId: 1, candidateId: 1 },
   { unique: true, partialFilterExpression: { candidateId: { $exists: true } } });
@@ -141,7 +145,10 @@ export const Moment = mongoose.model('Moment', momentSchema);
 
 const analysisRunSchema = ownedSchema({
   videoId: { ...objectId, ref: 'Video' },
+  mode: { type: String, enum: ['standard', 'enhanced'], default: 'standard' },
   params: Schema.Types.Mixed,
+  vision: Schema.Types.Mixed,
+  rerank: Schema.Types.Mixed,
   stages: [{ name: String, status: String, startedAt: Date, endedAt: Date, error: String, artifactJobId: String }],
   weightsProfile: String,
   // The run is also the durable analysis outbox. A new delivery number arms a retry.

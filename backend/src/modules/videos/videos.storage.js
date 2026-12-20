@@ -1,22 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import { mkdir, unlink } from 'node:fs/promises';
+import { mkdir, statfs, unlink } from 'node:fs/promises';
+import { mediaFreeMb, sourceDurationLimit } from '../../config/resourceLimits.js';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { pipeline as pipelineAsync } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { storage as locations, checkedDirectory } from '../../config/storage.js';
 import multer from 'multer';
 import { exactVideoBytes } from '../../../../scripts/t20-downloader/protocol.mjs';
 import { HttpError } from '../../utils/httpError.js';
 
+import { admit, release } from '../../services/accountLifecycle.js';
+
 const runFile = promisify(execFile);
-export const mediaRoot = fileURLToPath(new URL('../../../../media/uploads/', import.meta.url));
+export const mediaRoot = path.join(locations.root, 'uploads') + path.sep;
 export const quarantineRoot = path.resolve(mediaRoot, '..', 'quarantine');
 const allowed = new Set(['.mp4', '.mov', '.mkv', '.webm']);
 const activeUploads = new Set();
-const configuredLimit = Number(process.env.MAX_UPLOAD_MB || 4096) * 1024 * 1024;
+const configuredLimit = Number(process.env.MAX_UPLOAD_MB || (process.env.NODE_ENV === 'production' ? 1024 : 4096)) * 1024 * 1024;
 if (!Number.isSafeInteger(configuredLimit) || configuredLimit < 1) {
   throw new Error('MAX_UPLOAD_MB must be a positive size in megabytes');
 }
@@ -49,6 +52,27 @@ export function releaseActiveUpload(filePath) {
   if (filePath) activeUploads.delete(path.resolve(filePath));
 }
 
+export async function checkMediaSpace(directory, minimumMb = mediaFreeMb, inspect = statfs) {
+  if (!minimumMb) return;
+  const disk = await inspect(directory);
+  if (disk.bavail * disk.bsize < minimumMb * 1024 * 1024) {
+    throw new HttpError(507,'INSUFFICIENT_STORAGE','Managed media disk is below its free-space safety threshold');
+  }
+}
+
+async function reserveUpload(userId,filename) {
+  const token = await admit(userId,'upload',filename,path.resolve(mediaRoot));
+  try {
+    await mkdir(mediaRoot,{recursive:true});
+    checkedDirectory(mediaRoot);
+    await checkMediaSpace(mediaRoot);
+    return token;
+  } catch (error) {
+    await release(userId,token); // The file has not been opened.
+    throw error;
+  }
+}
+
 export function createUpload({ maxBytes = configuredLimit, createWriteStream = fs.createWriteStream,
   unlinkFile = unlink } = {}) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('Invalid upload limit');
@@ -56,24 +80,25 @@ export function createUpload({ maxBytes = configuredLimit, createWriteStream = f
   const storage = {
     _handleFile(request, file, callback) {
       void (async () => {
-        await mkdir(mediaRoot, { recursive: true });
         const filename = randomUUID() + path.extname(file.originalname).toLowerCase();
         const filePath = path.join(mediaRoot, filename);
         assertStoredPath(filePath);
+        file.uploadClaim = await reserveUpload(request.user._id,filename);
         file.path = filePath;
         activeUploads.add(path.resolve(filePath));
-        const output = createWriteStream(filePath);
+        const output = createWriteStream(filePath, { flags: 'wx' });
         openStreams.set(file, output);
         pipeline(file.stream, output, async (error) => {
           openStreams.delete(file);
           if (error) {
             releaseActiveUpload(filePath);
-            try { await unlinkFile(filePath); } catch (cleanupError) {
+            try { if (error.code !== 'EEXIST') await unlinkFile(filePath); } catch (cleanupError) {
               if (cleanupError.code !== 'ENOENT') return callback(new AggregateError([error, cleanupError], 'Upload cleanup failed'));
             }
+            try { await release(request.user._id,file.uploadClaim); } catch (failure) { return callback(failure); }
             return callback(error);
           }
-          return callback(null, { path: filePath, filename, destination: mediaRoot, size: output.bytesWritten });
+          return callback(null, { path: filePath, filename, uploadClaim:file.uploadClaim, destination: mediaRoot, size: output.bytesWritten });
         });
       })().catch((error) => { releaseActiveUpload(file.path); callback(error); });
     },
@@ -82,7 +107,8 @@ export function createUpload({ maxBytes = configuredLimit, createWriteStream = f
       try { assertStoredPath(filePath); } catch (error) { callback(error); return; }
       const output = openStreams.get(file);
       const remove = () => {
-        unlinkFile(filePath).then(() => {
+        unlinkFile(filePath).catch(error=>{if(error.code!=='ENOENT') throw error;})
+          .then(()=>release(request.user._id,file.uploadClaim)).then(() => {
           releaseActiveUpload(filePath);
           callback(null);
         }, (error) => {
@@ -110,19 +136,26 @@ export function createUpload({ maxBytes = configuredLimit, createWriteStream = f
 
 export const upload = createUpload();
 
-export async function saveImportedVideo(source, size, signal) {
+export async function saveImportedVideo(source, size, signal, userId) {
   signal.throwIfAborted();
-  await mkdir(mediaRoot, { recursive: true });
   const filePath = path.join(mediaRoot, randomUUID() + '.mp4');
   assertStoredPath(filePath);
+  const uploadClaim = await reserveUpload(userId,path.basename(filePath));
   activeUploads.add(filePath);
   try {
     await pipelineAsync(exactVideoBytes(source, size), fs.createWriteStream(filePath, { flags: 'wx' }), { signal });
-    return { path: filePath, size };
+    return { path: filePath, size, uploadClaim };
   } catch (error) {
     releaseActiveUpload(filePath);
     if (error.code !== 'EEXIST') await removeStoredFile(filePath);
+    await release(userId,uploadClaim);
     throw error;
+  }
+}
+
+export function checkSourceDuration(duration, maximum = sourceDurationLimit) {
+  if (maximum && duration > maximum) {
+    throw new HttpError(413, 'SOURCE_TOO_LONG', 'Source exceeds the configured maximum duration of ' + maximum + ' seconds');
   }
 }
 
@@ -144,6 +177,7 @@ export async function probeVideo(filePath, size, { imported = false } = {}) {
     throw new HttpError(400, 'INVALID_VIDEO', 'File needs a valid video stream and duration');
   }
   const rate = stream.avg_frame_rate || stream.r_frame_rate || '0/1';
+  checkSourceDuration(duration);
   const [numerator, denominator] = rate.split('/').map(Number);
   return {
     duration, fps: denominator ? numerator / denominator : 0,

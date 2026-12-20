@@ -53,7 +53,7 @@ def snap(pair, starts, ends, peak, minimum, maximum):
     )
 
 
-def clip_bounds(candidate, peak, event, duration, spans, cuts, config):
+def clip_bounds(candidate, peak, event, duration, spans, cuts, config, sentence_edges=None):
     minimum = max(config["min_clip_seconds"], event["min"] if event else 0)
     maximum = min(
         config["max_clip_seconds"], duration, event["max"] if event else duration
@@ -96,6 +96,11 @@ def clip_bounds(candidate, peak, event, duration, spans, cuts, config):
         return None
     scene = [t for t in cuts if abs(t - peak) <= maximum and safe(t)]
     pair = snap(pair, scene, scene, peak, minimum, maximum)
+    if sentence_edges:
+        s_starts = [t for t in sentence_edges[0] if abs(t - peak) <= maximum and safe(t)]
+        s_ends = [t for t in sentence_edges[1] if abs(t - peak) <= maximum and safe(t)]
+        if s_starts or s_ends:
+            pair = snap(pair, s_starts or starts, s_ends or ends, peak, minimum, maximum)
     pair = snap(pair, starts, ends, peak, minimum, maximum)
     # Only the intersections of inter-word gaps with the two edges are trimmable.
     # Interior silence stays in the single contiguous source interval.

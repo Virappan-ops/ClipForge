@@ -43,8 +43,9 @@ export async function captionTranscript(userId, videoId, source) {
 export async function verifyEditCaptions(userId, videoId, edl) {
   const config = edl.captions;
   if (!config) return [];
-  const asset = edl.assets[0];
-  if (edl.assets.length !== 1 || asset.path !== 'video:'+videoId ||
+  const videoAssets = edl.assets.filter(a => a.kind === 'video');
+  const asset = videoAssets.find(a => a.path === 'video:' + videoId);
+  if (!asset || videoAssets.length === 0 ||
       !config.transcriptDigest || !Object.hasOwn(presets, config.presetId) || Math.abs(config.offset) > asset.duration) {
     throw new HttpError(422, 'INVALID_CAPTIONS', 'Select a transcript and valid caption preset for the Short source');
   }

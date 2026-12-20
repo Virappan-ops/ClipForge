@@ -13,12 +13,22 @@ const hash = value => createHash('sha256').update(value).digest('base64url');
 const nonce = () => randomBytes(32).toString('base64url');
 const validNonce = value => typeof value==='string' && /^[a-zA-Z0-9_-]{43}$/.test(value);
 
+export function validateRedirect(value, production = process.env.NODE_ENV === 'production') {
+  let url;
+  try { url = new URL(value); } catch { /* rejected below */ }
+  if (!url || !['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
+      url.pathname !== '/api/social/callback/youtube' || (production && url.protocol !== 'https:')) {
+    throw new HttpError(503,'SOCIAL_UNCONFIGURED','Configure the exact YouTube callback path using HTTPS in production');
+  }
+  return value;
+}
+
 export function googleConfig() {
   const { GOOGLE_CLIENT_ID:client_id,GOOGLE_CLIENT_SECRET:client_secret,GOOGLE_REDIRECT_URI:redirect_uri } = process.env;
   if (!client_id || !client_secret || !redirect_uri) {
     throw new HttpError(503,'SOCIAL_UNCONFIGURED','YouTube connection has not been configured');
   }
-  return {client_id,client_secret,redirect_uri};
+  return {client_id,client_secret,redirect_uri:validateRedirect(redirect_uri)};
 }
 
 export async function beginOAuth(userId,{store,config=googleConfig(),analytics}={}) {

@@ -1,3 +1,4 @@
+import { admit, release, withAccount } from '../services/accountLifecycle.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { Queue, Worker } from 'bullmq';
@@ -83,7 +84,16 @@ async function changeVisibility(post,youtube,token,guard,signal) {
   return when ? 'scheduled' : 'published';
 }
 
-export async function processPublish(job,{youtube=createYouTube(),signal,now=()=>new Date()}={}) {
+// Unknown remote writes must remain identifiable even after the Post claim expires.
+export async function processPublish(job,options) {
+  const {userId,postId,delivery} = job.data;
+  if (![postId,userId].every(mongoose.isObjectIdOrHexString) || !Number.isSafeInteger(delivery) || delivery<1)
+    throw new Error('Invalid publish delivery');
+  const token = await admit(userId,'publish:'+postId+':'+delivery);
+  const disposition = await runJob(job,options);
+  if (disposition !== 'needs_review') await release(userId,token);
+}
+async function runJob(job,{youtube=createYouTube(),signal,now=()=>new Date()}={}) {
   const {userId,postId,delivery} = job.data;
   if (![postId,userId].every(mongoose.isObjectIdOrHexString) || !Number.isSafeInteger(delivery) || delivery<1) {
     throw new Error('Invalid publish delivery');
@@ -147,24 +157,29 @@ export async function processPublish(job,{youtube=createYouTube(),signal,now=()=
       $unset:{claim:1,claimUntil:1,...(!uploadRetry && {uploadRetry:1})},
     });
     if (saved.matchedCount) await audit(userId,'youtube.'+status,postId,{error:code});
+    return saved.matchedCount ? status : 'needs_review';
   }
 }
 
 export async function dispatchPublish(queue,now=()=>new Date()) {
   for await (const {_id:userId} of User.find().select('_id').lean().cursor()) {
-    // Never transfer an expired remote-write claim to another worker.
-    for await (const post of Post.find({userId,status:{$in:['uploading','publishing']},claimUntil:{$lte:new Date()}})
-      .select('_id claim delivery').lean().cursor()) {
-      const changed = await Post.updateOne({userId,_id:post._id,delivery:post.delivery,claim:post.claim,status:{$in:['uploading','publishing']},
-        claimUntil:{$lte:new Date()}},{$set:{status:'needs_review',error:'REMOTE_OUTCOME_UNKNOWN'},
-        $unset:{claim:1,claimUntil:1}});
-      if (changed.matchedCount) await audit(userId,'youtube.needs_review',post._id,{error:'STALE_CLAIM'});
-    }
-    for await (const post of Post.find({userId,status:'queued',...dueBy(now())}).select('_id delivery attempts').lean().cursor()) {
-      await queue.add('publish',{userId:String(userId),postId:String(post._id),delivery:post.delivery},{
-        jobId:['publish',post._id,post.delivery,post.attempts].join('-'),removeOnComplete:true,removeOnFail:true,
+    try {
+      await withAccount(userId,'dispatch', async () => {
+        // Never transfer an expired remote-write claim to another worker.
+        for await (const post of Post.find({userId,status:{$in:['uploading','publishing']},claimUntil:{$lte:new Date()}})
+          .select('_id claim delivery').lean().cursor()) {
+          const changed = await Post.updateOne({userId,_id:post._id,delivery:post.delivery,claim:post.claim,status:{$in:['uploading','publishing']},
+            claimUntil:{$lte:new Date()}},{$set:{status:'needs_review',error:'REMOTE_OUTCOME_UNKNOWN'},
+            $unset:{claim:1,claimUntil:1}});
+          if (changed.matchedCount) await audit(userId,'youtube.needs_review',post._id,{error:'STALE_CLAIM'});
+        }
+        for await (const post of Post.find({userId,status:'queued',...dueBy(now())}).select('_id delivery attempts').lean().cursor()) {
+          await queue.add('publish',{userId:String(userId),postId:String(post._id),delivery:post.delivery},{
+            jobId:['publish',post._id,post.delivery,post.attempts].join('-'),removeOnComplete:true,removeOnFail:true,
+          });
+        }
       });
-    }
+    } catch (error) { if (error.code !== 'ACCOUNT_UNAVAILABLE') throw error; }
   }
 }
 

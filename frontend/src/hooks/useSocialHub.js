@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { publishStream, socialApi } from '../services/social.js';
 
 export function useSocialHub(token,shortId) {
+  const queryClient = useQueryClient();
   const [accounts,setAccounts] = useState([]);
   const [shorts,setShorts] = useState([]);
   const [posts,setPosts] = useState([]);
@@ -48,8 +50,12 @@ export function useSocialHub(token,shortId) {
   useEffect(() => {
     if (!shortId) return;
     const abort = new AbortController();
-    socialApi(token,abort.signal).preflight(shortId).then(result => {
-      if (!abort.signal.aborted) setPreflight({shortId,...result});
+    socialApi(token,abort.signal).readiness(shortId).then(result => {
+      if (!abort.signal.aborted) setPreflight({
+        shortId,
+        ...result,
+        ...(result.blockers?.length ? { error: result.blockers[0] } : {}),
+      });
     }).catch(reason => {
       if (!abort.signal.aborted) setPreflight({shortId,error:reason.message});
     });
@@ -82,6 +88,7 @@ export function useSocialHub(token,shortId) {
       } else {
         const {post} = await api[action](...args);
         setPosts(current => [post,...current.filter(row => row.id!==post.id)]);
+        void queryClient.invalidateQueries({ queryKey: ['background-tasks'] });
       }
     } catch (reason) { setError(reason.message); }
     finally { setBusy(false); }

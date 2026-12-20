@@ -1,3 +1,4 @@
+import { User } from '../../models/user.js';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { assertStoredPath, isActiveUpload, mediaRoot } from './videos.storage.js';
@@ -28,6 +29,7 @@ export async function discoverUnjournaledUploads({ graceMs = defaultGraceMs, now
     if (isActiveUpload(filePath)) continue;
     const info = await statIfPresent(filePath, readInfo);
     if (!info?.isFile() || now - info.mtimeMs < graceMs) continue;
+    if (await User.exists({accountOperations:{$elemMatch:{kind:'upload',$or:[{file:entry.name},{derivedFile:entry.name}]}}})) continue;
     if (await hasAnyVideoReference(filePath) || await hasAnyJournalReference(filePath)) continue;
     // Repeat the cheap local checks in case a writer touched the file during DB scans.
     const latest = await statIfPresent(filePath, readInfo);

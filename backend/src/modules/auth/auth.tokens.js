@@ -13,8 +13,8 @@ export function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export async function signAccessToken(userId) {
-  return new SignJWT({ type: 'access' })
+export async function signAccessToken(userId, version = 0, sessionId) {
+  return new SignJWT({ type: 'access', version, sid: sessionId })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(issuer)
     .setAudience(accessAudience)
@@ -24,8 +24,8 @@ export async function signAccessToken(userId) {
     .sign(accessKey);
 }
 
-export async function signRefreshToken(userId) {
-  return new SignJWT({ type: 'refresh' })
+export async function signRefreshToken(userId, version = 0) {
+  return new SignJWT({ type: 'refresh', version })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(issuer)
     .setAudience(refreshAudience)

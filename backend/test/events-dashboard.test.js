@@ -190,7 +190,10 @@ test('SSE tickets are hashed, owner-bound, single-use and expire', async () => {
     const token = await signAccessToken(String(user._id));
     const issued = await request(app).post('/api/events/ticket').set(auth(token)).expect(200);
     await redis.connect();
-    assert.equal(await redis.get(ticketKey(issued.body.ticket)), String(user._id));
+    assert.deepEqual(JSON.parse(await redis.get(ticketKey(issued.body.ticket))), {
+      userId: String(user._id),
+      sessionVersion: 0,
+    });
     assert.equal(await redis.get(`sse-ticket:${issued.body.ticket}`), null);
     const ttl = await redis.ttl(ticketKey(issued.body.ticket));
     assert.ok(ttl > 0 && ttl <= 60);

@@ -2,7 +2,7 @@ import { readLimitedBlob } from './aiStudio.js';
 
 const origin = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:4000';
 export function exportableRevision(state) {
-  return state.shortStatus === 'draft' && !state.dirty && !state.conflict && state.saveStatus === 'idle' &&
+  return state.shortStatus === 'draft' && !state.adjusting && !state.dirty && !state.conflict && state.saveStatus === 'idle' &&
     Number.isSafeInteger(state.revision) && state.editRevision === state.revision ? state.revision : null;
 }
 
@@ -19,7 +19,8 @@ export function exportSettings(edl, edge, ratio, fps) {
 
 export function editApi(id, token, signal) {
   async function request(method, edl, version, suffix = '') {
-    const headers = { Authorization: 'Bearer ' + token };
+    const accessToken = typeof token === 'function' ? token() : token;
+    const headers = { Authorization: 'Bearer ' + accessToken };
     if (edl) headers['Content-Type'] = 'application/json';
     if (version !== undefined) headers['If-Match'] = '"' + version + '"';
     const response = await fetch(new URL('/api/edits/' + encodeURIComponent(id) + suffix, origin), {
@@ -30,7 +31,9 @@ export function editApi(id, token, signal) {
     return data;
   }
   return { read: () => request('GET'), save: (edl, version) => request('PUT', edl, version),
+    reEdit: () => request('POST', undefined, undefined, '/re-edit'),
     start: version => request('POST', undefined, version, '/render'),
+    cancel: delivery => request('POST', undefined, delivery, '/render/cancel'),
     status: () => request('GET', undefined, undefined, '/render-status'),
     captionTranscript: latest => request('GET', undefined, undefined, '/caption-transcript' + (latest ? '?latest=1' : '')),
     async download(shortId) {

@@ -1,8 +1,9 @@
 import presets from '../../../../shared/edl/caption-presets.v1.json' with { type: 'json' };
+import { fontsDirectoryOption } from '../../utils/fonts.js';
 
 export const windowsFonts = 'C:/Windows/Fonts';
 // Escape the drive colon for the option parser, then the backslash for the graph parser.
-export const captionFilter = String.raw`ass=filename=captions.ass:fontsdir=C\\:/Windows/Fonts`;
+export const captionFilter = 'ass=filename=captions.ass:' + fontsDirectoryOption();
 
 function color(rgb) {
   return '&H00' + rgb.match(/../g).reverse().join('');
@@ -20,7 +21,7 @@ function safeText(text) {
     .replaceAll('{','｛').replaceAll('}','｝').trim();
 }
 
-export function makeAss(edl, cues) {
+export function makeAss(edl, cues, fontFamily = 'Arial') {
   const [width,height] = edl.resolution;
   const preset = Object.hasOwn(presets, edl.captions.presetId) && presets[edl.captions.presetId];
   if (!preset) throw new Error('Unknown caption preset');
@@ -30,7 +31,7 @@ export function makeAss(edl, cues) {
     'PlayResX: '+width, 'PlayResY: '+height, '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    ['Style: Default','Arial',Math.round(size*preset.size),color(preset.highlight),color(preset.text),
+    ['Style: Default',fontFamily,Math.round(size*preset.size),color(preset.highlight),color(preset.text),
       color(preset.outline),'&H00000000',0,0,0,0,100,100,0,0,1,
       Math.max(1,Math.round(size*preset.outlineWidth)),0,2,Math.round(width*.06),Math.round(width*.06),
       Math.round(height*preset.bottom),1].join(','),
