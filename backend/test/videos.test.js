@@ -581,6 +581,24 @@ test('failed disk write removes its partial file', async () => {
   });
 });
 
+test('ENOSPC upload returns 507 and removes partial file and durable upload claim without accepting a Video', async () => {
+  await withUser(async ({ user, token }) => {
+    const before = await readdir(mediaRoot);
+    const createWriteStream = filePath => {
+      const output = fs.createWriteStream(filePath);
+      output.once('open', () => output.destroy(Object.assign(new Error('disk full'), { code: 'ENOSPC' })));
+      return output;
+    };
+    const instance = testApp({ uploadMiddleware: createUpload({ createWriteStream }) });
+    const result = await sendUpload(instance, token);
+    assert.equal(result.status, 507);
+    assert.equal(result.body.error.code, 'INSUFFICIENT_STORAGE');
+    assert.equal(await Video.countDocuments({ userId: user._id }), 0);
+    assert.equal(await User.exists({ _id: user._id, accountOperations: { $elemMatch: { kind: 'upload' } } }), null);
+    await assertNoNewFiles(before);
+  });
+});
+
 test('interrupted multipart upload removes its partial file', async () => {
   await withUser(async ({ user, token }) => {
     const before = await readdir(mediaRoot);

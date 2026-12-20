@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
+import { createMediaScratch } from '../../services/mediaScratch.js';
 import path from 'node:path';
 import { HttpError } from '../../utils/httpError.js';
 import { originalPath } from '../shorts/shorts.media.js';
@@ -46,7 +46,7 @@ export function pngDimensions(bytes) {
 }
 
 async function workspace(task) {
-  const directory = await mkdtemp(path.join(tmpdir(),'clipforge-brand-'));
+  const directory = await createMediaScratch('clipforge-brand-');
   try { return await task(directory); }
   finally { await rm(directory,{recursive:true,force:true}); }
 }

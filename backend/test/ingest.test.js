@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { readdir, rm, stat } from 'node:fs/promises';
+import { readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
@@ -21,6 +21,7 @@ const { claimVideoLease, releaseVideoLease, videoLeaseTtlMs,
 const { createIngestOutbox } = await import('../src/jobs/ingestOutbox.js');
 const { Job } = await import('../src/models/operations.js');
 const { dispatchIngestOutbox, processIngestJob } = await import('../src/jobs/ingestWorker.js');
+const { ingestStep } = await import('../src/jobs/ingestMedia.js');
 
 async function setup(callback) {
   await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 3000 });
@@ -134,6 +135,23 @@ test('outbox survives Redis add failure and dispatch does not duplicate queued w
     const progress = await Job.findOne({ userId, outboxId: outbox._id, type: 'probe' }).lean();
     assert.equal(progress.state, 'queued');
     assert.equal(progress.progress, 0);
+  });
+});
+
+test('ENOSPC derivative creation removes its partial output and never records a completed proxy', async () => {
+  await setup(async ({ video, userId }) => {
+    const outbox = await createIngestOutbox(userId, video._id);
+    await processIngestJob({ data: { outboxId: outbox.id, userId: String(userId), videoId: video.id,
+      generationId: outbox.generationId, step: 'probe' } });
+    const before = await readdir(mediaRoot);
+    const current = await Video.findOne({ _id: video._id, userId });
+    await assert.rejects(ingestStep(current, 'proxy', { execute: async (_program, args) => {
+      await writeFile(args.at(-1), 'partial proxy');
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    } }), { code: 'ENOSPC' });
+    assert.deepEqual(await readdir(mediaRoot), before);
+    assert.equal((await Video.findOne({ _id: video._id, userId })).proxyPath, undefined);
+    assert.equal((await IngestOutbox.findById(outbox._id)).steps.proxy, 'pending');
   });
 });
 

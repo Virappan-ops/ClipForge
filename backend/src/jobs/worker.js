@@ -3,6 +3,9 @@ import { startAnalysisWorker } from './analysisWorker.js';
 import { startRenderWorker } from './renderWorker.js';
 import { startPublishWorker } from './publishWorker.js';
 import { startMetricsWorker } from './metricsWorker.js';
+import { validateProductionSettings } from '../config/production.js';
+
+for (const feature of validateProductionSettings()) console.warn(`${feature} is not configured; feature unavailable`);
 
 let shuttingDown = false;
 let closeIngest;

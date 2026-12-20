@@ -10,12 +10,12 @@ async function run(program, args, signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, { shell: false, windowsHide: true, signal });
     let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk; if (stdout.length > 2_000_000) child.kill(); });
+    let stderr = '', failure;
+    child.stdout.on('data', (chunk) => { stdout += chunk; if (stdout.length > 2_000_000) { failure = new Error('Ingest probe output too large'); child.kill(); } });
     child.stderr.on('data', (chunk) => { stderr += chunk; if (stderr.length > 200_000) stderr = stderr.slice(-200_000); });
-    child.once('error', reject);
-    child.once('close', (code) => code === 0 ? resolve(stdout) :
-      reject(new Error(`${program} exited ${code}: ${stderr.slice(-1000)}`)));
+    child.once('error', error => { failure = error; });
+    child.once('close', (code) => !failure && code === 0 ? resolve(stdout) :
+      reject(failure ?? new Error(`${program} exited ${code}: ${stderr.slice(-1000)}`)));
   });
 }
 
@@ -44,13 +44,13 @@ function outputPath(video, source, name, extension) {
   return filePath;
 }
 
-async function writeOutput(destination, args, signal) {
+async function writeOutput(destination, args, signal, execute) {
   assertStoredPath(destination);
   const temporary = path.join(mediaRoot, `${randomUUID()}.part${path.extname(destination)}`);
   assertStoredPath(temporary);
   let failure;
   try {
-    await run('ffmpeg', [...args, temporary], signal);
+    await execute('ffmpeg', [...args, temporary], signal);
     if (!await fileExists(temporary)) throw new Error('FFmpeg output is missing');
     await rename(temporary, destination);
   } catch (error) { failure = error; }
@@ -84,11 +84,11 @@ async function saveVideo(video, set) {
   if (result.matchedCount !== 1) throw new Error('Video changed or deletion started during ingest');
 }
 
-export async function ingestStep(video, step, { signal, verify = async () => {} } = {}) {
+export async function ingestStep(video, step, { signal, verify = async () => {}, execute = run } = {}) {
   await verify();
   const source = await sourceFingerprint(video, signal);
   if (step === 'probe') {
-    const raw = await run('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json',
+    const raw = await execute('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json',
       video.filePath], signal);
     const next = probeMeta(JSON.parse(raw), source.size);
     if (materialMismatch(video.meta, next)) {
@@ -113,7 +113,7 @@ export async function ingestStep(video, step, { signal, verify = async () => {} 
       if (!await fileExists(destinations[index])) {
         const seconds = (duration * (index === 0 ? 0.1 : frames[index - 1])).toFixed(3);
         await writeOutput(destinations[index], ['-v', 'error', '-y', '-ss', seconds, '-i', video.filePath,
-          '-frames:v', '1', '-f', 'image2'], signal);
+          '-frames:v', '1', '-f', 'image2'], signal, execute);
       }
     }
     await verify();
@@ -125,7 +125,7 @@ export async function ingestStep(video, step, { signal, verify = async () => {} 
     const proxyPath = outputPath(video, source, 'proxy', 'mp4');
     if (!await fileExists(proxyPath)) await writeOutput(proxyPath, ['-v', 'error', '-y', '-i', video.filePath,
       '-vf', 'scale=-2:720', '-r', '30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
-      '-c:a', 'aac', '-movflags', '+faststart'], signal);
+      '-c:a', 'aac', '-movflags', '+faststart'], signal, execute);
     await verify();
     await saveVideo(video, { proxyPath, 'ingest.proxyHash': source.sha256 });
     return { proxyPath };
@@ -133,7 +133,7 @@ export async function ingestStep(video, step, { signal, verify = async () => {} 
   if (step === 'audio') {
     const audioPath = outputPath(video, source, 'audio', 'wav');
     if (!await fileExists(audioPath)) await writeOutput(audioPath, ['-v', 'error', '-y', '-i', video.filePath,
-      '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le'], signal);
+      '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le'], signal, execute);
     await verify();
     await saveVideo(video, { audioPath, 'ingest.audioHash': source.sha256 });
     return { audioPath };

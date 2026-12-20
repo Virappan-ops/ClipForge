@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, realpath, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, mkdir, open, realpath, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { createMediaScratch } from '../../services/mediaScratch.js';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Router } from 'express';
@@ -27,12 +27,12 @@ function imageFormat(bytes) {
   throw invalid();
 }
 
-async function normalize(bytes) {
+export async function normalizeAvatar(bytes, { write = writeFile } = {}) {
   const format = imageFormat(bytes);
-  const directory = await mkdtemp(path.join(tmpdir(),'clipforge-avatar-'));
+  const directory = await createMediaScratch('clipforge-avatar-');
   const options = {cwd:directory, shell:false, windowsHide:true, timeout:10000, maxBuffer:normalizedLimit};
   try {
-    await writeFile(path.join(directory,'input'),bytes,{flag:'wx'});
+    await write(path.join(directory,'input'),bytes,{flag:'wx'});
     const input = ['-v','error','-protocol_whitelist','file','-f',format];
     const {stdout} = await exec('ffprobe',[...input,'-max_pixels','16777216','-show_entries','stream=width,height','-of','json','input'],options);
     const {width,height} = JSON.parse(stdout).streams?.[0] ?? {};
@@ -44,6 +44,7 @@ async function normalize(bytes) {
     if (!png.length) throw invalid();
     return png;
   } catch (error) {
+    if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw error;
     if (error.code==='ENOENT') throw new HttpError(503,'AVATAR_PROCESSING_UNAVAILABLE','Image processing is unavailable');
     if (error instanceof HttpError) throw error;
     throw invalid();
@@ -102,7 +103,7 @@ export function avatarRoutes(root = path.resolve(mediaRoot,'..','avatars')) {
   }), async (req,res)=>{
     if (!req.file) throw invalid();
     if (req.file.size>limit) throw new HttpError(413,'INVALID_AVATAR','Profile picture exceeds 5 MiB');
-    const png=await normalize(req.file.buffer), owner=req.user.id, key=randomUUID();
+    const png=await normalizeAvatar(req.file.buffer), owner=req.user.id, key=randomUUID();
     await checkRoot(true);
     const file=filename(root,owner,key);
     const handle=await open(file,'wx',0o600);

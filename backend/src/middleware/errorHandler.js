@@ -7,6 +7,9 @@ export function errorHandler(error, request, response, next) {
     if (error.details) body.details = error.details;
     return response.status(error.status).json({ error: body });
   }
+  if (error?.code === 'ENOSPC' || error?.code === 'EDQUOT') {
+    return response.status(507).json({ error: { code: 'INSUFFICIENT_STORAGE', message: 'Storage is full. The operation did not complete; contact the deployment owner.' } });
+  }
   if (error?.code === 11000) {
     return response.status(409).json({
       error: { code: 'CONFLICT', message: 'Resource already exists' },

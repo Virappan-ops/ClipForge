@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const media = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'cf-cloud-config-'));
+const scratch = path.join(media, 'scratch');
+fs.mkdirSync(scratch);
+test.after(() => fs.rmSync(media, { recursive: true, force: true }));
 
 function configuration(extra = {}, script = "const {env}=await import('./backend/src/config/env.js'); console.log(JSON.stringify({host:env.host,proxy:env.trustProxy,provider:env.analysisDefaultProvider}))") {
   return spawnSync(process.execPath, ['--input-type=module', '-e',
@@ -8,7 +16,8 @@ function configuration(extra = {}, script = "const {env}=await import('./backend
     cwd: new URL('../../', import.meta.url), encoding: 'utf8', timeout: 15000,
     env: { ...process.env, JWT_ACCESS_SECRET: 'x'.repeat(32), JWT_REFRESH_SECRET: 'y'.repeat(32),
       NODE_ENV: 'production', FRONTEND_ORIGIN: 'https://app.example.test', API_HOST: '0.0.0.0',
-      TRUST_PROXY: '127.0.0.1/8,::1/128', ANALYSIS_DEFAULT_PROVIDER: 'gemini', ...extra },
+      TRUST_PROXY: '127.0.0.1/8,::1/128', ANALYSIS_DEFAULT_PROVIDER: 'gemini', MEDIA_ROOT: media,
+      MEDIA_SCRATCH_ROOT: scratch, CLIPFORGE_EXPORT_ROOT: '', ...extra },
   });
 }
 

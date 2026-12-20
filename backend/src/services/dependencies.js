@@ -39,13 +39,21 @@ function connectRedis() {
   return redisConnectPromise;
 }
 
-export async function connectDependencies() {
-  await Promise.allSettled([
+export async function connectDependencies({ required = false, timeoutMs = 10000 } = {}) {
+  const connecting = Promise.allSettled([
     mongoose.connect(env.mongoUri, {
       serverSelectionTimeoutMS: 2000,
     }),
     connectRedis(),
   ]);
+  if (!required) { await connecting; return; }
+  let timeout;
+  try {
+    await Promise.race([connecting, new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Required MongoDB/Redis startup connectivity timed out')), timeoutMs);
+    })]);
+    if (await checkMongo() !== 'up' || await checkRedis() !== 'up') throw new Error('Required MongoDB/Redis startup connectivity unavailable');
+  } finally { clearTimeout(timeout); }
 }
 
 async function checkMongo() {

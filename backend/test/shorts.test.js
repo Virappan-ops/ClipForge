@@ -504,6 +504,19 @@ test('repeated approval and retry cannot duplicate delivery; failed output is re
   assert.deepEqual([row.delivery,row.attempt],[2,1]);
 });
 
+test('ENOSPC rendering retires the exact attempt and removes partial output without publishing ready', async () => {
+  const { id, job } = await approved();
+  await assert.rejects(processRender(job, { paths, render: async (_video, _edl, output) => {
+    await writeFile(output, 'partial output');
+    throw Object.assign(new Error('No space left on device'), { code: 'ENOSPC' });
+  } }), { code: 'ENOSPC' });
+  const row = await Short.findOne({ _id: id, userId: owner._id });
+  assert.equal(row.status, 'approved');
+  assert.equal(row.renderPath, undefined);
+  assert.match(row.renderError, /No space left/);
+  assert.deepEqual(await readdir(path.join(paths.root, owner.id, id)), []);
+});
+
 test('a displaced worker cannot publish or remove a successor render', async () => {
   const { id, job } = await approved();
   const key = { _id:id,userId:owner._id };

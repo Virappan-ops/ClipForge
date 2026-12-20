@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import bcrypt from 'bcrypt';
 import mongoose from 'mongoose';
 import request from 'supertest';
+import fs from 'node:fs';
 
 const database = 'clipforge_assets_test_' + randomUUID().replaceAll('-', '');
 process.env.NODE_ENV = 'test';
@@ -376,6 +377,27 @@ test('audio upload keeps accepted files across lost insert and release acknowled
   assert.equal((await reconcileUploadIntent(outsider._id,pending.token)).status,'accepted');
   createdMediaFiles.add(path.join(mediaRoot,pending.file));
   createdMediaFiles.add(path.join(mediaRoot,pending.derivedFile));
+});
+
+test('ENOSPC audio upload returns 507 without an Asset or abandoned upload claim', async t => {
+  const testOwner = await User.create({ name: 'DiskFullFixture', email: randomUUID() + '@example.test', passwordHash: 'unused', emailVerifiedAt: new Date() });
+  const session = await issueSession(testOwner);
+  const before = await readdir(mediaRoot);
+  const original = fs.createWriteStream;
+  let injected = 0;
+  t.mock.method(fs, 'createWriteStream', function(file, ...args) {
+    const stream = original.call(this, file, ...args);
+    injected++;
+    stream.once('open', () => stream.destroy(Object.assign(new Error('disk full'), { code: 'ENOSPC' })));
+    return stream;
+  });
+  const response = await request(app).post('/api/assets/audio').set('Authorization', 'Bearer ' + session.accessToken).attach('audio', Buffer.from('synthetic'), 'fixture.wav');
+  assert.ok(injected > 0, 'Upload write fault must actually execute');
+  assert.equal(response.status, 507, JSON.stringify(response.body));
+  assert.equal(response.body.error.code, 'INSUFFICIENT_STORAGE');
+  assert.equal(await Asset.countDocuments({ userId: testOwner.id }), 0);
+  assert.equal(await User.exists({ _id: testOwner.id, accountOperations: { $elemMatch: { kind: 'upload' } } }), null);
+  assert.deepEqual(await readdir(mediaRoot), before);
 });
 
 test('rollback unlink failure retains claim; partial audio needs offline review until both paths are absent', async () => {

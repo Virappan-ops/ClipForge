@@ -6,7 +6,8 @@ config({ path: fileURLToPath(new URL('../../../.env', import.meta.url)), quiet: 
 
 function requiredUrl(name, fallback, protocols) {
   const value = process.env[name] || fallback;
-  const url = new URL(value);
+  let url;
+  try { url = new URL(value); } catch { throw new Error(`${name} must be a valid URL`); }
   if (!protocols.includes(url.protocol)) {
     throw new Error(`${name} must use ${protocols.join(' or ')}`);
   }
