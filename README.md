@@ -30,6 +30,8 @@ Copy `.env.example` to `.env` only for a new installation; never overwrite an ex
 
 Use a writable `MEDIA_ROOT` (default local `./media`; create its `uploads` directory for a fresh installation). A custom root must already exist, be dedicated outside the checkout and pass trusted containment checks. Export copies use a separate existing `CLIPFORGE_EXPORT_ROOT`. Do not relocate existing media by changing settings; migration is not implemented.
 
+Hosted startup additionally requires an explicit HTTPS `API_PUBLIC_ORIGIN` and existing `MEDIA_SCRATCH_ROOT` inside the configured media root. Avatar/brand/thumbnail scratch uses that directory; local development keeps OS-temp behavior. Server-side independent export copies are disabled in production; authenticated downloads remain available. Read the final-session handover in [DEPLOYMENT.md](docs/DEPLOYMENT.md) for mandatory settings, optional features, reproducible commands and the unresolved hard-capacity release gate.
+
 Start native MongoDB on the configured endpoint, then existing Redis:
 
 ```powershell

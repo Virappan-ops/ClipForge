@@ -45,7 +45,7 @@ Configure strong independent JWT secrets and a valid 32-byte token-encryption ke
 
 Run the backend, worker and engine under supervised processes with graceful SIGTERM handling and sufficient shutdown time. Expose only the HTTPS API ingress. The engine job API has no public authentication boundary and must remain private. MongoDB, Redis, Ollama and worker control interfaces must not be public. For a private engine in another container, set its explicit bind host to `0.0.0.0` and use a reachable internal `AI_ENGINE_URL`; a bind address is not a security boundary.
 
-Use an existing dedicated, non-root, non-symlink `MEDIA_ROOT` outside the application checkout for production, writable only to the service identity. Set the same root on API/engine/worker. Export copies, if enabled, require a separate existing `CLIPFORGE_EXPORT_ROOT`, outside managed media. Preserve the entire root, ownership records and journals; do not relocate live media or change stored references during deployment. Quotas are not inferred from directory names.
+Use an existing dedicated, non-root, non-symlink `MEDIA_ROOT` outside the application checkout for production, writable only to the service identity. Set the same root on API/engine/worker. Configure an existing `MEDIA_SCRATCH_ROOT` inside it, separate from uploads/renders/avatars/quarantine. Production now refuses `CLIPFORGE_EXPORT_ROOT` and disables server-side independent export copies; local exports are unchanged and existing copies are never removed. Preserve the entire root, ownership records and journals; do not relocate live media or change stored references during deployment. Directory containment is not proof of a dedicated filesystem or hard capacity bound.
 
 Pre-cache the configured faster-whisper model with the deployment identity and verify `local_files_only` operation; no runtime model download is assumed. Install FFmpeg/ffprobe with libx264, AAC, libass and drawtext support. No NVENC or CUDA availability is assumed. Keep exactly one worker and sequential render execution until separately benchmarked.
 
@@ -213,3 +213,121 @@ Initial T23 local checks passed admission/OAuth/storage 18/18, resource/font reg
 Remain IN REVIEW: hard quota and deployment-wide peak-disk reservation require the cross-writer work above; provision persistent hosting/shared media, Atlas/private durable Redis, HTTPS, SMTP, backup/restore and provider/Google configuration, then perform actual hosted browser acceptance. Existing local T21/T22 acceptance is preserved, not reclassified as deployment approval. A refreshed explicit external commit manifest includes the advanced editor and all intended implementation/docs, excluding personal IDE configuration and evidence; inspect its SHA-256 and staged diff before manual commits. No staging or deployment was performed.
 
 Infrastructure references rechecked 2026-12-19: [Atlas access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/), [Atlas backup scope](https://www.mongodb.com/docs/atlas/backup/cloud-backup/overview/) and [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Backup availability depends on the selected database tier and provider; no backup service or billing was enabled here.
+
+## Final development handover — baseline 226694f
+
+Implementation a725ccf and documentation 226694f are committed baseline, not files to restage. T23 remains IN REVIEW. Accepted features include authentication/OTP/profile controls, ingest, Standard/explicit enhanced analysis, Moments/batch Shorts, CPU rendering/captions/branding, private-first Social Hub, Planner, Analytics and the preserved advanced editor. ARCHITECTURE.md describes the API/MongoDB/BullMQ/private-engine split; PROGRESS.md retains milestone evidence. API, worker and engine share the same durable media namespace. No hosting or publishing was performed in this final session.
+
+### Completed preparation and configuration contract
+
+Production avatar normalization and shared brand/logo/thumbnail workspaces now use MEDIA_SCRATCH_ROOT. Ingest partials and render/ASS/filter scratch already use managed paths. Scratch containment, ancestor symlinks/junctions and filesystem-device identity are rechecked per operation. Local development retains OS-temp behavior. These checks do NOT establish a dedicated filesystem or hard capacity bound.
+
+Production rejects CLIPFORGE_EXPORT_ROOT and disables independent server-copy operations; authenticated MP4 downloads and existing exports remain intact. Local copy failure now removes partial output even when the initial copy fails. ENOSPC/EDQUOT return actionable HTTP 507 responses without paths. Avatar scratch failures are no longer mislabelled invalid images. Ingest waits for subprocess close before reporting failure; upload/audio rollback and render verification still prevent accepting incomplete media.
+
+API and worker entrypoints validate production settings before serving/launching work. API MongoDB/Redis initialization fails closed after a ten-second startup bound if required connectivity is unavailable. Continuing health checks remain necessary; a listener alone is not readiness.
+
+Mandatory: NODE_ENV=production; exact HTTPS FRONTEND_ORIGIN and API_PUBLIC_ORIGIN; MONGO_URI; REDIS_URL using DB 0; private AI_ENGINE_URL base URL; independent strong JWT_ACCESS_SECRET/JWT_REFRESH_SECRET; existing absolute MEDIA_ROOT outside the checkout; and existing MEDIA_SCRATCH_ROOT inside it, separate from uploads/renders/avatars/quarantine. No arbitrary provider URLs are accepted from clients. Use the hosting secret manager/supervisor environment, not a shipped developer .env. Explicit zero/negative/invalid production resource limits, open enrollment, invalid invite emails and enabled URL downloading are rejected. TRUST_PROXY is empty or exact IP/CIDRs, not a boolean/all-networks setting.
+
+Optional features do not require absent credentials: without Google login ID, Google Sign-In is unavailable; without YouTube client ID/secret, publishing workers stay unavailable; without SMTP, email registration/OTP/recovery are unavailable. Password login can require OTP after 24 hours, so SMTP is operationally necessary when offering password workflows. Partial enabled SMTP/YouTube configuration fails clearly. Enabled YouTube requires the full client/secret, canonical base64 32-byte TOKEN_ENC_KEY and exact API_PUBLIC_ORIGIN + /api/social/callback/youtube HTTPS callback. Provided frontend/backend Google login IDs must agree. The existing Google setup sections cover actual consent/verification, same-site cookies, exact origins and project quota checks.
+
+Gemini credentials/model belong to the private engine; missing backend copies are not a startup error. Check engine capabilities and separately authorized inference. Startup does not contact Google, Gemini or SMTP. Preserve explicit provider selection/provenance, hosted Gemini default and unavailable Ollama messaging. Standard analysis still requires a healthy private engine.
+
+### Reproduce a clean installation
+
+Observed local versions: Node v24.22.1, Python 3.13.1. Use compatible reviewed OS runtimes, the checked-in lockfile and requirements; no application dependency changed this session. Install FFmpeg/ffprobe with libx264/AAC/libass/drawtext and trusted licensed fonts. Previously accepted Linux rendering is not a complete hosted service acceptance.
+
+Linux commands from the repository root, for a fresh installation after normal package/network authorization (not executed here):
+
+```bash
+npm ci
+python3 -m venv ai-engine/.venv
+ai-engine/.venv/bin/python -m pip install --upgrade pip==26.2
+ai-engine/.venv/bin/python -m pip install -r ai-engine/requirements.txt
+ai-engine/.venv/bin/python -m pip check
+npm run build --workspace frontend
+docker compose -f docker-compose.yml config --quiet
+docker compose up -d redis
+docker compose exec -T redis redis-cli ping
+```
+
+Use requirements-dev.txt instead for tests/lint tooling. Windows commands/executable paths are in README.md. Build the frontend with the actual public HTTPS VITE_API_BASE_URL and optional matching login client ID. Never host a bundle built with localhost values. The root Compose file supplies Redis only, not complete production orchestration. Review Redis durability/non-eviction/private transport and restart recovery before admission.
+
+Provision the dedicated mounted media volume first, then create directories as its service identity (example new-host paths, not migration):
+
+```bash
+export NODE_ENV=production
+export MEDIA_ROOT=/srv/clipforge-media
+export MEDIA_SCRATCH_ROOT=/srv/clipforge-media/scratch
+install -d -m 0700 "$MEDIA_ROOT/uploads" "$MEDIA_ROOT/renders" "$MEDIA_ROOT/quarantine" "$MEDIA_ROOT/avatars" "$MEDIA_SCRATCH_ROOT"
+```
+
+Run separate supervised processes with the same private configuration/media namespace:
+
+```bash
+npm run start --workspace backend
+npm run worker --workspace backend
+# Third process, from ai-engine:
+.venv/bin/python -m app
+```
+
+For CPU hosting set WHISPER_DEVICE=cpu, pre-cache the configured Whisper model under the deployment identity and keep model caches separately bounded outside media/scratch. Retain sequential CPU libx264 rendering and one worker; NVIDIA remains deferred. Configure supervisor identities/shutdown timeouts for the actual host, not guessed process names or PIDs.
+
+```bash
+curl --fail --show-error https://api.example.com/health
+curl --fail --show-error http://127.0.0.1:8000/health
+docker compose exec -T redis redis-cli ping
+```
+
+Replace example origins with chosen domains. Check actual worker delivery/heartbeat, private engine capability, authenticated download and HTTPS SSE without buffering; health/inventory alone is not successful inference or mail delivery.
+
+### Consistent backup, restore and recovery
+
+Keep OS, MongoDB, Redis persistence, logs, backups and model caches off the bounded media capacity. Alert on free space, queue backlog and storage errors. MIN_MEDIA_FREE_MB is a threshold, not a global reservation.
+
+Before backup, prevent admission and drain/stop exact API/worker/engine executors via the configured supervisor. Confirm no FFmpeg/media writer remains; preserve this quiescence through the DB/media/Redis snapshot. Securely back up matching encryption/authentication keys separately. BACKUP_ROOT must be separate storage. Example Linux commands, not executed against owner data:
+
+```bash
+mongodump --config /run/secrets/clipforge-mongodump.yml --archive="$BACKUP_ROOT/mongo.archive.gz" --gzip
+tar -czf "$BACKUP_ROOT/media.tgz" -C "$MEDIA_ROOT" .
+docker compose stop redis
+redis_container=$(docker compose ps -a -q redis)
+docker cp "${redis_container}:/data" "$BACKUP_ROOT/redis-data"
+docker compose start redis
+```
+
+Use trusted private Database Tools YAML for URI/credentials rather than passwords in process arguments; secure backup permissions and verify command results/archive checksums. Provision compatible Database Tools/tar on the backup host. Official command options checked 2026-12-20: [mongodump](https://www.mongodb.com/docs/database-tools/mongodump/) and [mongorestore](https://www.mongodb.com/docs/database-tools/mongorestore/). Atlas-managed backups are an alternative where the chosen tier supports the required recovery point; none was provisioned here.
+
+Restore only into a verified empty isolated host/cluster/Compose project, with executors stopped. Never test restore over live data:
+
+```bash
+mongorestore --config /run/secrets/clipforge-restore.yml --archive="$BACKUP_ROOT/mongo.archive.gz" --gzip --stopOnError
+tar -xzf "$BACKUP_ROOT/media.tgz" -C "$MEDIA_ROOT"
+docker compose create redis
+redis_container=$(docker compose ps -a -q redis)
+docker cp "$BACKUP_ROOT/redis-data/." "${redis_container}:/data"
+docker compose start redis
+```
+
+Use trusted archives/config only; verify the target cluster and Compose project before every command. Restore the original absolute media namespace and matching keys; stored-path migration is not implemented. Before restarting executors, inspect from ai-engine:
+
+```bash
+.venv/bin/python -m app.gpu_recovery
+```
+
+If needed, follow GPU_LOCK_RECOVERY.md in full. Only after verified executor/model absence, use freshly observed stored ownership:
+
+```bash
+.venv/bin/python -m app.gpu_recovery --recover --confirm-executors-stopped --expected-epoch OBSERVED_STORED_EPOCH --expected-token OBSERVED_TOKEN
+```
+
+Held records/unavailable Ollama require corresponding explicitly reviewed CLI options when appropriate; this example is not permission to bypass refusal. Never flush/DEL Redis or infer death from age. Restore exactly one intended API/worker/engine after guarded idle/epoch persistence verification. Reconcile upload/source/export/deletion claims separately. A 507 can intentionally retain an HTTP operation fence because 5xx completion does not prove safe cleanup. Do not sweep unknown scratch by age while executors might write.
+
+### Exact continuation boundary and acceptance
+
+1. No per-user hard quota, ManagedFile ledger or owner-attribution migration is required for the deferred global-only approach. First verify kernel/filesystem writer bounds and dedicated capacity, then add a deployment-wide budget and durable operation-token reservations using physical retained usage, peak scratch/output and operational reserve. Acquire before writing; settle after confirmed termination/cleanup; retain ambiguous reservations; never recover by age.
+2. Writer integration points: videos.storage.js uploads/handoff; ingestMedia.js derivatives; shorts.media.js render/ASS/filter scratch; assets.routes.js audio/SFX/decoded PCM; avatar.js; brand.media.js normalization/thumbnail scratch. exportCopy.js stays disabled when hosted unless separately enabled within a verified boundary. Reuse account/source admission, ingest generations, render tokens and deletion journals.
+3. The earlier -fs 1024 experiment remains overshoot evidence, not a byte guarantee. Scratch containment and disabling hosted copies fix path coverage, not hard capacity. Global reservations, concurrent hard-capacity refusal, kernel limits, actual filesystem-full acceptance and free-space-reserve guarantees remain unimplemented/unverified. Do not advertise storage-safe hosted readiness.
+4. Remaining hosted setup: durable shared media, Atlas/private durable Redis, HTTPS/same-site domains, SMTP, Google clients/consent, provider quota, monitoring and backups. Acceptance must cover two-owner authorization/deletion, login/refresh/OTP, invitations, disposable upload→ingest→analysis→Short/export→download, SSE, cancellation/interruption/recovery, capacity refusal and isolated restore. Actual hosted browser/provider/publishing acceptance needs its separate authorization. URL downloading remains false; Twitch, NVIDIA, unrestricted enrollment and other deferred work are not claimed complete.
+5. The advanced editor remains at /editor with frontend/src/pages/editor, frontend/src/components/editor, frontend/src/store, shared/edl, backend/src/modules/edits, rendering/asset/auth dependencies and tests. It was removed from primary navigation, not source. Preserve these dependencies for future reuse; do not copy only the page. Preview is approximate and backend render-capability validation remains authoritative. No editor/dependency files changed this session.
+
+Final session manifests cover only changes against 226694f, excluding personal IDE settings, credentials, generated outputs and the already committed implementation. Local verification is not public deployment approval.
