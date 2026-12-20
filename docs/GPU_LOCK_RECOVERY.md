@@ -1,27 +1,31 @@
-# Offline GPU lock recovery
+# Guarded offline GPU recovery
 
-ClipForge uses one Redis instance, database 0 and hash `clipforge:gpu:0` for one physical GPU. All launchers must use the same Redis endpoint. The Lua protocol checks the current Redis server run ID on every operation. A held record has a random owner token, job ID and Redis-time deadline. Renewal is every 15 seconds with a 60-second deadline. Expiry seals the record for manual review. It has no key TTL.
+This replaces the obsolete manual Redis edit procedure. Never manually delete GPU keys, flush Redis, use a historical epoch, or treat heartbeat expiry as permission to take over. The protocol coordinates one physical local GPU through Redis DB 0, token-bound ownership and the current Redis server run ID. Cloud Gemini does not acquire it; CPU rendering remains libx264.
 
-Local Ollama requests may proceed only from an initialized idle state. A non-streaming response with `done: true` confirms generation ended. Cancellation or an ambiguous response can leave a held record even if the GPU subsequently becomes idle. Failed heartbeats and expired owners cannot release it. The Node wrapper is reserved for a future supervised NVENC executor. CPU analysis and remote Gemini work do not acquire the lock.
+## Inspect and establish quiescence
 
-## Initialize or recover manually
+1. Prevent new execution and disable automatic relaunch. Identify actual API, worker, AI-engine, FFmpeg and Ollama process identities and their children; inspect BullMQ active work, video leases and the recorded GPU job. Do not terminate unrelated Node/Python applications.
+2. Drain work, then gracefully stop all relevant ClipForge launchers. Confirm the executors/children are gone and Ollama `/api/ps` reports zero loaded models. Idle utilization alone is insufficient. Unknown execution means recovery remains blocked.
+3. From `ai-engine`, run the inspection CLI against the configured endpoint (do not print credentials or put authenticated Redis URLs in shell history):
 
-1. Disable automatic relaunch and stop **all** ClipForge API, AI-engine, worker and render processes that could issue or resume GPU work. Identify the deployment's actual Redis endpoint and GPU host. Keep launchers stopped throughout recovery. Do not flush Redis or restart the BullMQ service.
-2. On the GPU host, inspect the recorded job against process history. Stop Ollama and verify that its server and runner processes have exited. Verify that CUDA worker threads/processes and managed FFmpeg encoders have exited. Inspect the process list and GPU activity; idle utilization or an HTTP disconnect alone cannot establish termination. If any owner or executor is uncertain, leave the record alone.
-3. In an authenticated, interactive `redis-cli` session on that endpoint, run `SELECT 0`, `INFO server`, `TYPE clipforge:gpu:0`, `HGETALL clipforge:gpu:0` (when it is a hash) and `PTTL clipforge:gpu:0`. Record the current `run_id`, prior epoch, state, job and deadline privately. Missing state, a restarted server, an expired deadline, and ambiguous ownership all require steps 1–2. Investigate an unexpected key type or external writer before proceeding.
-4. With every launcher still stopped, enter `WATCH clipforge:gpu:0` and repeat the inspection. After confirming the state is the one reviewed, enter these commands in the **same connection**, substituting the exact current Redis run ID. This procedure also initializes an unused installation.
+```powershell
+.venv/Scripts/python.exe -m app.gpu_recovery
+```
 
-   ```text
-   MULTI
-   DEL clipforge:gpu:0
-   HSET clipforge:gpu:0 epoch <current-run-id> state idle
-   EXEC
-   ```
+Privately retain the exact observed stored epoch, owner token if present, job, deadline and current Redis run ID. Investigate unexpected key types, container/volume identity, persistence or live state restoration before proceeding.
 
-5. If the transaction aborts, the connection drops, or Redis restarts, start inspection again. Verify `INFO server` still matches the hash epoch, the hash contains only `epoch` and `state idle`, and `PTTL` returns `-1`. Only then restart the intended launchers. Review interrupted jobs separately before retrying.
+## Recover with exact evidence
 
-The lock coordinates cooperating ClipForge clients. Manual Ollama calls, external GPU applications, administrator key edits and live Redis restores can bypass its guarantees. Perform Redis restores offline with all executors stopped. CUDA transcription remains disabled. CPU-only Ollama controls and device placement remain unverified.
+With every executor still stopped, use the observed values, never copied example epochs:
 
-## Isolated protocol verification
+```powershell
+.venv/Scripts/python.exe -m app.gpu_recovery --recover --confirm-executors-stopped --expected-epoch <observed-stored-epoch> --expected-token <observed-dead-owner-token>
+```
 
-From `ai-engine`, set `GPU_TEST_REDIS_SERVER` to an absolute path to a Redis server executable and `PYTHONPATH=.` for the test process. Run `.venv/Scripts/python tests/redis_contract.py`. It creates its own password, temporary data directory and loopback port, supervises its own server restart, and exercises both language clients with no GPU executor. It accepts no endpoint argument.
+For an idle record without a token, omit `--expected-token`. For a genuinely new, inspected empty installation, omit both expected values only after establishing the same quiescence conditions. Do not use escape-hatch flags to work around uncertain ownership or an uninspectable Ollama instance.
+
+The CLI verifies executor/model absence, watches both ownership and the live server epoch, fences concurrent changes, persists recovery synchronously and re-inspects idle state. It refuses snapshots above its 64 MiB memory budget. Larger Redis instances require a separately reviewed bounded offline persistence plan; do not weaken the guard.
+
+If the CLI fails or times out, keep executors stopped. A client timeout does not prove Redis cancelled SAVE. Inspect the current state and persistence result before a guarded retry; a reported in-memory change alone is not durable acceptance. Never run a manual DEL/HSET fallback. No automatic repeated recovery is authorized by this runbook.
+
+Only restore exactly one intended API, worker and engine after inspection reports idle and its epoch matches the current Redis run ID. Reconcile interrupted job/lease ownership separately; recovery does not authorize retries or modifications of owner Shorts. Keep persistent Redis volume identity and backups intact. A controlled restart durability test requires separate maintenance authorization and quiescence.
